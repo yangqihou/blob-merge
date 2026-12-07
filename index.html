@@ -1,0 +1,4073 @@
+<!DOCTYPE html>
+<html lang="zh-CN">
+<head>
+<!-- 软体合成 Blob Merge — 发布版（不含调参面板） -->
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width,initial-scale=1,maximum-scale=1,user-scalable=no,viewport-fit=cover">
+<meta name="apple-mobile-web-app-capable" content="yes">
+<meta name="mobile-web-app-capable" content="yes">
+<meta name="theme-color" content="#ffffff">
+<title>软体合成 · Blob Merge</title>
+<meta name="description" content="软体合成 Blob Merge —— 投下弹性球，同色合并变大，别让它堆到危险线。">
+<meta name="apple-mobile-web-app-title" content="软体合成">
+<meta property="og:title" content="软体合成 · Blob Merge">
+<meta property="og:description" content="投下弹性球，同色合并变大。单手就能玩的休闲合成游戏。">
+<meta property="og:type" content="website">
+<meta name="twitter:card" content="summary">
+<meta name="twitter:title" content="软体合成 · Blob Merge">
+<style>
+  html, body {
+    margin: 0; padding: 0; height: 100%;
+    background: #ffffff;
+    overflow: hidden;
+    font-family: system-ui, -apple-system, "Microsoft YaHei", sans-serif;
+    -webkit-user-select: none; user-select: none;
+    -webkit-tap-highlight-color: transparent;
+    /* 手机：禁止下拉刷新和边缘回弹 */
+    overscroll-behavior: none;
+    touch-action: none;
+  }
+  #stage {
+    /* ★ 不用 inset: 0 —— 老版 X5/安卓内核不支持这个简写，
+       会让 #stage 塌成 0 尺寸，画面出不来。逐条写清。 */
+    position: fixed;
+    top: 0; left: 0; right: 0; bottom: 0;
+    display: flex; align-items: center; justify-content: center;
+  }
+  canvas {
+    display: block;
+    touch-action: none;
+    cursor: crosshair;
+  }
+  #err {
+    position: fixed; top: 0; left: 0; right: 0;
+    background: #fff3f3; color: #b02020;
+    border-bottom: 1px solid #f0c0c0;
+    font: 12px/1.5 monospace;
+    padding: 6px 8px;
+    white-space: pre-wrap;
+    word-break: break-all;
+    z-index: 99;
+    display: none;
+  }
+  #hint {
+    position: fixed; left: 50%; bottom: 8px; transform: translateX(-50%);
+    color: #9a9aa6; font-size: 12px; letter-spacing: .04em;
+    pointer-events: none; white-space: nowrap;
+    text-align: center; max-width: 96vw; overflow: hidden; text-overflow: ellipsis;
+  }
+  /* ★ 打开方式提示条
+   *
+   * 背景：QQ/微信里点开本地 .html 时只做纯文本预览，不执行 JS、不应用 CSS，
+   * 结果就是一片白。这条提示告诉用户「换个应用/浏览器打开」。
+   *
+   * 关键设计：这段 HTML 是**静态写死的**，不依赖 JS。
+   * 如果 QQ 真的不执行脚本，这行字依然会显示 —— 这正是它存在的意义。
+   * 一旦 JS 正常跑起来（也就是在真浏览器里），boot() 会把它隐藏。 */
+  #openwarn {
+    position: fixed; left: 0; right: 0; top: 0;
+    background: #fff8e6;
+    border-bottom: 1px solid #f0dfae;
+    color: #7a5a10;
+    font-size: 13px; line-height: 1.55;
+    padding: 8px 10px;
+    text-align: center;
+    z-index: 60;
+  }
+  #openwarn b { color: #a05a00; }
+  #openwarn .sub { display: block; font-size: 12px; color: #92743a; margin-top: 2px; }
+  /* 音效开关：手机上没有键盘，必须有个能点的按钮 */
+  #snd {
+    position: fixed; right: 8px; bottom: 6px;
+    width: 34px; height: 34px; border-radius: 50%;
+    border: 1px solid #dcdce4; background: rgba(255,255,255,.9);
+    color: #6a6a76; font-size: 15px; line-height: 32px; text-align: center;
+    -webkit-user-select: none; user-select: none; cursor: pointer;
+    padding: 0; font-family: inherit;
+  }
+  #snd:active { background: #f0f0f4; }
+  #snd.off { color: #c4c4ce; }
+
+  </style>
+</head>
+<body>
+<div id="err"></div>
+<div id="openwarn">
+  如果不能看到正常游戏画面，请点<b>右上角「⋯」→「用其他应用打开」</b>，推荐使用<b>浏览器</b>打开
+  <span class="sub">（QQ / 微信里直接点开 .html 只会显示文字，不运行游戏）</span>
+</div>
+<div id="stage"><canvas id="cv"></canvas></div>
+<div id="hint"></div>
+<button id="snd" type="button" aria-label="音效开关">♪</button>
+
+  <div class="row"><label>危险线</label>
+    <input id="tD" type="range" min="0" max="1" step="0.01"><span class="val" id="vD">13.6</span></div>
+  <div class="row"><label>出发线</label>
+    <input id="tB" type="range" min="0" max="1" step="0.01"><span class="val" id="vB">15.2</span></div>
+  <div class="row"><label>重力</label>
+    <input id="tG" type="range" min="1" max="14" step="0.5"><span class="val" id="vG">6.0</span></div>
+  <div class="row"><label>终端速度</label>
+    <input id="tV" type="range" min="0" max="20" step="0.5"><span class="val" id="vV">7.0</span></div>
+
+  <div class="sep">球的软硬度</div>
+  <div class="row"><label>内压 ω</label>
+    <input id="tP" type="range" min="8" max="48" step="1"><span class="val" id="vP">32</span></div>
+  <div class="row"><label>张力刚度</label>
+    <input id="tT" type="range" min="0.2" max="1.0" step="0.01"><span class="val" id="vT">0.85</span></div>
+  <div class="row"><label>接触硬度</label>
+    <input id="tC" type="range" min="0.2" max="1.0" step="0.01"><span class="val" id="vC">0.85</span></div>
+  <div class="row"><label>迭代轮数</label>
+    <input id="tI" type="range" min="2" max="12" step="1"><span class="val" id="vI">6</span></div>
+
+  <div class="sep">球尺寸</div>
+  <div class="row"><label>初始半径 r0</label>
+    <input id="tR" type="range" min="0.25" max="0.75" step="0.01"><span class="val" id="vR">0.44</span></div>
+  <div class="row"><label>每级倍率</label>
+    <input id="tK" type="range" min="1.05" max="1.30" step="0.01"><span class="val" id="vK">1.20</span></div>
+  <div class="row"><label>64后倍率</label>
+    <input id="tL" type="range" min="1.05" max="1.30" step="0.01"><span class="val" id="vL">1.15</span></div>
+  <div class="row"><label>最高等级</label>
+    <input id="tM" type="range" min="8" max="18" step="1"><span class="val" id="vM">15</span></div>
+  <div id="preview" class="preview"></div>
+
+  <div class="btns">
+    <button id="tuneApply" class="primary" type="button">应用并重开</button>
+    <button id="tuneReset" type="button">恢复默认</button>
+    <button id="tuneCopy" type="button">复制参数</button>
+  </div>
+  <textarea id="tuneOut" readonly></textarea>
+  <div class="tip">调好后点「复制参数」即可保存这组配置。危险线/出发线是占容器高的比例，会自动跟着 H 变。</div>
+</div>
+
+<script>
+/* ★ 全局错误捕获：QQ/微信内置浏览器一旦脚本报错就是纯白页，
+ *   什么都不显示。把它摊到页面上，至少能看出是哪一步死的。 */
+(function () {
+  var shown = 0;
+  function show(msg) {
+    if (shown++ > 6) return;
+    var el = document.getElementById("err");
+    if (!el) return;
+    el.style.display = "block";
+    el.textContent += msg + "\n";
+  }
+  window.onerror = function (msg, src, line, col) {
+    show("JS错误: " + msg + "  @" + (src || "").split("/").pop() + ":" + line + ":" + col);
+    return false;
+  };
+  window.addEventListener("unhandledrejection", function (e) {
+    show("Promise错误: " + (e.reason && e.reason.message ? e.reason.message : e.reason));
+  });
+  window.__showErr = show;
+})();
+</script>
+
+<script>
+/* ================================================================
+ * sob 物理核心 —— 刚体珠环
+ *
+ * 模型（照 sobosuba 的实际做法）
+ * -----------------------------
+ * 一只软体 = N 颗独立的刚体圆珠，首尾相连成环。
+ *   · 每颗珠子有自己的位置和速度（不是从位置反推）
+ *   · 珠子间用「张力」约束（相邻距离）
+ *   · 内部用「气压」施力（按面积误差沿外法线）
+ *
+ * 为什么不用软体求解器：见 物理方案.md 与 SOB_STRUCTURE.md §4。
+ * 解包证据：sob 用的是 CircleShape2D + 关节 + 两种手写力，没有软体网格。
+ *
+ * 约定
+ * ----
+ * · 世界单位：场地 W × H，第 0 级球半径 r0
+ * · y 轴向上（和 Godot 一致），重力 vy -= g
+ * · 数据布局扁平：珠子 t = blobIndex * K + k
+ * · 不依赖 DOM，可用 node 直接 require 做数值测试
+ * ================================================================ */
+(function (root, factory) {
+  if (typeof module === "object" && module.exports) module.exports = factory();
+  else root.SOB = factory();
+}(typeof self !== "undefined" ? self : this, function () {
+  "use strict";
+
+  var TAU = Math.PI * 2;
+
+  /* ================================================================ 参数 */
+  function Config(over) {
+    var d = {
+      /* ---- 场地 ---- */
+      W: 10.0,
+      /* 2026-11-29：11.4 → 16.0
+       * 用户反馈「容器应该更高更窄」，参照 sobosuba 的细长罐子比例。
+       * 现在比例 1:1.6（原来 1:1.14）。
+       *
+       * 连带影响（已同步调整）：
+       *   · danger_y / bumper_y 按比例上移（见下方玩法段）
+       *   · 手机上场地占比更高（竖屏本来就是宽度受限，变高不损失宽度）
+       */
+      H: 16.0,           /* 2026-12-04 用户实测定版 */
+      corner_cut: 1.1,        /* 底部两角切掉的长度（八边形场馆） */
+
+      /* ---- 球 ---- */
+      /* ---- 尺寸链（2026-11-27 第四次调整）----
+       * 值 ≤ 64  : r(level) = r0 × ratio^level
+       * 值 > 64  : r(level) = r0 × ratio^6 × ratio_late^(level-6)
+       *
+       * 本轮改动：值 64 之后的增长率从 1.2 降到 **1.15**。
+       * 前半段（值 2~64）仍然 1.2 —— 开局节奏不变，只是后期不再膨胀得那么快。
+       *
+       * 为什么要降：
+       *   全 1.2 时，值 512 就占容器宽 45%、值 8192 占 94%，
+       *   场上球数一到 8~10 个就几乎腾挪不开，结束得太突然。
+       *   1.15 让后期曲线平缓下来，同时又比最早的 1.1 紧凑。
+       *
+       * level_max 13 → 15（值 8192 → 32768）：
+       *   曲线变缓后，能放进容器的最高等级也跟着提高了。
+       *   等级 15（值 32768）直径 9.27 = 容器宽 92.7%，是最后一个放得下的；
+       *   等级 16（值 65536）直径 10.66 就超出容器宽 10.0 了。
+       *
+       * 各级尺寸（r0=0.4412, 前 1.2 / 后 1.15, d=直径, 容器宽 10.0）：
+       *   值2    Lv1   r=0.529  d=1.059   10.6% 宽
+       *   值4    Lv2   r=0.635  d=1.271   12.7%
+       *   值8    Lv3   r=0.762  d=1.525   15.2%
+       *   值16   Lv4   r=0.915  d=1.830   18.3%
+       *   值32   Lv5   r=1.098  d=2.196   22.0%
+       *   值64   Lv6   r=1.317  d=2.635   26.4%   ← 分段点
+       *   值128  Lv7   r=1.515  d=3.030   30.3%
+       *   值256  Lv8   r=1.742  d=3.485   34.8%
+       *   值512  Lv9   r=2.004  d=4.008   40.1%
+       *   值1024 Lv10  r=2.304  d=4.609   46.1%
+       *   值2048 Lv11  r=2.650  d=5.300   53.0%
+       *   值4096 Lv12  r=3.048  d=6.095   61.0%
+       *   值8192 Lv13  r=3.505  d=7.009   70.1%
+       *   值16384 Lv14 r=4.030  d=8.061   80.6%
+       *   值32768 Lv15 r=4.635  d=9.270   92.7%   ← 最高级
+       *
+       * 视觉对照图：尺寸对比_新方案.png
+       */
+      r0: 0.44,             /* 第 0 级球的半径（原 0.3677 × 1.2） */
+      ratio: 1.2,             /* 值 2~64（等级 0~6）的每级半径倍率 */
+      /* 值 64 之后（等级 7 起）的每级半径倍率。
+       * 1.15 = 比前半段平缓，又比最早版本的 1.1 紧凑。 */
+      ratio_late: 1.15,
+      ratio_split: 6,         /* 分界等级：6 = 值 64，此级及之前用 ratio */
+      /* 最小等级：1 = 值 2。值 1 的球不再出现（数字「1」观感不好）。
+       * 抽签池里已经没有 1，这里再兜一层底，防止别处误生成值 1。 */
+      min_level: 1,
+      /* 最高等级 15：与容器尺寸挂钩（见上面尺寸表），值是 2^15 = 32768 */
+      level_max: 15,
+      K: 16,                  /* 每只球几颗珠子（圆=2πr 所需；16 与实机波浪数接近） */
+      bead_ratio: 0.215,      /* 珠半径 / 球半径（照 sob） */
+
+      /* ---- 时间 ---- */
+      substep: 2,             /* 每帧子步数 */
+      iters: 6,               /* 约束迭代轮数 */
+
+      /* ---- 基本物理 ---- */
+      gravity: 6.0,           /* 月球重力（sob 默认） */
+      /* 线性阻尼（1/秒）。
+       * 2026-12-04 拆分：只在「发生碰撞」时施加。
+       *   lin_damp      → 有碰撞时的阻尼（保留停稳手感）
+       *   lin_damp_free → 自由飞行时的阻尼（0 = 完全不衰减，只受重力）
+       *
+       * 用户反馈：投出的球速度随下落高度递减。原因是旧实现每帧无条件
+       * 乘以 (1-1.5dt)，1 秒衰减到 22%。现在没碰到任何东西就不减速。
+       */
+      lin_damp: 1.5,
+      lin_damp_free: 0,
+      /* ★ 终端速度（世界单位/秒）：自由下落的最大速度。
+       * 2026-12-04 新增。阻尼系数由它反算：k = gravity / terminal_speed，
+       * 效果是「下落加速到该速度后不再变快」。
+       *
+       *   0    → 不限制（纯自由飞行，速度线性增长，实测触底 vy≈-12）
+       *   6    → 约 6（接近旧版 lin_damp=1.5 的终端速度 g/1.5=4 的 1.5 倍）
+       *   8    → 快一些，落地更有力
+       *
+       * 默认 7：比旧版的 4 快（保留一点冲击感），又不会像纯自由落体那样
+       * 越落越快。容器高 15.5，从顶落到底约 1.5 秒。
+       */
+      terminal_speed: 18.5,
+      /* 贴地摩擦系数（每子步相乘）。
+       * 只在珠子贴住地面/切角时生效，用于抑制横向滑移。
+       * 0.88 → 每秒衰减到 0.88^120 ≈ 1e-7，几乎立刻停住；
+       * 0.97 → 较滑，球会滚一段距离。 */
+      ground_friction: 0.90,         /* 线性阻尼（1/秒） */
+      max_speed: 40.0,        /* 速度上限（防止隧穿/爆炸） */
+
+      /* ---- 张力 ---- */
+      tension_stiff: 0.85,    /* 相邻距离约束的修正比例（0~1） */
+
+      /* ---- 气压 ---- */
+      press_freq: 26.0,       /* 内压 ω (rad/s)：越大越不可压缩 */
+      press_cap: 0.80,        /* 单颗珠子的最大位移量（× r） */
+
+      /* ---- 球体互斥（2026-11-29 新增，2026-12-04 重写）----
+       *
+       * 修「小球被大球吞没 / 两球咬死」：逐珠碰撞有缝隙，
+       * 小球能钻进大球环内出不来。这里把球当实心圆盘挡住。
+       *
+       *   disk_repel      = 0  → 完全关闭（退回旧行为）
+       *   disk_skin       球对级盘半径余量（1.0 = 正好等于球半径）
+       *   disk_push       普通重叠的每轮修正比例
+       *   disk_bead_skin  珠子级盘半径里珠半径的权重（1.0 = 盘边贴外轮廓）
+       *   disk_deep_frac  深度重叠阈值：重叠超过半径和的这个比例时，
+       *                   不再按 disk_push 小步修正，而是一次性完全分离
+       */
+      disk_repel: 1,
+      /* 球对级是否启用（2026-12-04 默认关闭）。
+       *
+       * 实测（3 seed × 60s，同参对照）：
+       *   ON ：吞没帧 5，平均最多卡 2.0 颗，最大重叠 0.39，凹陷度 0.513
+       *   OFF：吞没帧 5，平均最多卡 2.0 颗，最大重叠 0.39，凹陷度 0.765
+       * 防吞没完全一样，但关掉后软度恢复 49%。
+       * 所以默认 0（关）。想对比可设 1。 */
+      disk_pair_level: 0,
+      disk_skin: 1.0,
+      /* 2026-12-04 从 0.7 提到 1.0：
+       * A+B 修复后实测，push=1.0 能把「珠子卡入」帧数再降一半（23→11），
+       * 且不引起抖动（峰值珠速 1.031 vs 0.7 时的 1.036，10 秒漂移 0.010 vs 0.008）。 */
+      disk_push: 1.0,
+      /* 珠子级：盘半径 = 对方球半径 + 本珠半径 × 这个系数
+       * 1.0 → 盘边正好是对方外轮廓，珠子进不来
+       * 0.9 → 留一点视觉贴合余量（不吞没，但允许轻微交叠） */
+      disk_bead_skin: 1.0,
+      /* 深度重叠阈值（占半径和比例）。
+       * 质心距 < (r_i+r_j) × 这个值 时判定为"深度重叠"，
+       * 直接推到完全分离。0.5 = 重叠超过一半就强制弹出。 */
+      disk_deep_frac: 0.5,
+      /* 新球生成时是否避让已有球（1=避让，0=退回旧行为）。
+       * 旧行为会在角落里把新球直接生成在别的球体内，造成开局重合。 */
+      spawn_avoid: 1,
+      /* 合并时把周围被压住的球径向推开的最大距离（世界单位）。
+       * 0 = 关闭。
+       * 2026-12-04 定为 1.5：实测 0.8 时深重叠 11 次、卡入 23 帧；
+       * 提到 1.5 后配合 disk_push=1.0，降到卡入 11 帧、最多 4 颗。 */
+      merge_relief: 1.5,
+      contact_stiff: 0.85,    /* 珠-珠碰撞修正比例 */
+      contact_soft: 0.35,
+      /* 同球自交检测的索引窗口：d=2..self_contact_window。
+       *
+       * 原来设 5，实测 90 秒内 2.67% 的球会把珠子环折叠（质心跑到环外），
+       * 因为位置级求解器在大重叠时会把珠子推着互相穿过，
+       * 而 d=6..8 的对没有检测，穿过去也没人管。
+       *
+       * 放宽到 8（= K/2，覆盖所有不重复的珠子对）后：
+       *   折叠率 2.67% → 0.59%
+       *   代价：碰撞检测耗时 +8~47%（30 球 1.88 → 2.55 ms，预算内）
+       */
+      self_contact_window: 8,
+      contact_vel_share: 0.15,  /* 碰撞位移写回速度的比例（0=纯位置分离） */     /* 接触软化（允许轻微嵌入，形成平面接触） */
+      cell_min: 0.12,         /* 宽相网格最小尺寸（防止珠子太小时格数爆炸） */             /* 宽相网格尺寸 */
+
+      /* ---- 墙 ---- */
+
+      /* ---- 静止判据 ---- */
+      vel_dead: 0.012,        /* 速度死区：小于它就归零 */
+
+      /* ---- 玩法 ---- */
+      merge_gap: 1.06,          /* 合并判定：珠子间隙 < merge_gap × 珠半径 */
+      air_merge_min_y: 5.0,     /* 高于这个 y 且两球在下落 → 空中合并双倍 */
+      chain_window: 0.5,
+      chain_per_level: [0, 1, 3, 6, 10, 15, 21, 28],
+
+      /* ---- 合成闪烁 ----
+       * 新球出现后，颜色从"目标色的一半深度"渐变到目标色，
+       * 期间不参与合成（物理性质不变）。
+       *
+       * 时长 = flash_base + flash_step × (level - 1)
+       *   值2(level1) → 0.5s, 值4(level2) → 0.6s, 值8 → 0.7s ...
+       */
+      flash_base: 0.5,
+      flash_step: 0.1,
+      launch_min: 3.5,
+      launch_max: 22.0,
+      /* ★ 2026-11-29：容器 H 从 11.4 → 16.0，这两条必须跟着上移。
+       *
+       * 原来 bumper_y=10.85 / danger_y=9.80 是相对 H=11.4 定的：
+       *   bumper_y 距顶 0.55（= 0.048H）
+       *   danger_y 距顶 1.60（= 0.140H）
+       * 按同样的「距顶比例」换算到 H=16：
+       *   bumper_y = 16.0 - 0.048×16.0 = 15.23
+       *   danger_y = 16.0 - 0.140×16.0 = 13.76
+       *
+       * 但**绝对不能**同时按比例缩放允许的堆叠高度：
+       * 球的大小没变（r0 还是 0.4412），容器变高意味着能堆更多层，
+       * 这正是用户想要的"更宽松的罐子"。所以就是简单的平移。
+       */
+      /* 2026-12-04：15.23 → 13.48（用户实测参数，距顶 2.02） */
+      bumper_y: 15.20,
+      /* 危险线：距出发线 1.60 世界单位，与旧版一致（这个距离决定
+       * "球顶过线就被判负"的手感，和容器高度无关，保持不变） */
+      /* 2026-12-04：13.63 → 13.17（用户实测参数，距出发线 0.31） */
+      danger_y: 13.60,
+      max_blobs: 40,
+
+      /* ---- 顶部双弹簧 + 长度计量器（v19 重新设计）---- */
+      /* 弹簧锚在场地左右缘，只作用于最外侧球的**球心**。
+         原长默认 = W/2（顶部区域的一半）。
+         计量器显示弹簧**当前长度**，满值 = 原长 × gauge_ratio。 */
+      spring_len: 0,           /* 0 = 自动取 W/2 */
+      spring_k: 2.0,          /* 弹性系数 */
+      spring_damp: 1.0,        /* 弹簧阻尼 */
+      gauge_ratio: 0.9,        /* 计量器满值 = 原长 × 这个比例 */
+      pool_restitution: 0.6,   /* 顶部球碰撞的接近速度衰减 */
+      pool_spread_k: 6.0,      /* 顶部球横向均匀分布的弹性系数 */
+      pool_spread_speed: 3.0,  /* 横向修正的最大速度 */
+      pool_spread_gap: 0.06,   /* 相邻球之间的间隙（世界单位） */
+      pool_center_offset: 0.42,
+      /* ★ 危险线（图上画的那条虚线）比顶部球低，
+       * 这样顶部球不会压线，玩家能看到一条"真正的危险边界"。
+       * 2026-11-29：容器变高（H 11.4→16），这条已随 bumper_y 上移到 13.63。
+       * 实际取的是上面的 danger_y，这里只留注释避免重复定义。 */
+      /* 危险判定只算"停稳"的球：整球平均速度低于它才算堆住。
+         往上抛的球会飞越死线，但速度很快，不应判负。 */
+      danger_vy_up: 0.0,
+      /* 「明显还在爬升」的门槛（世界单位/帧）。
+       *
+       * 原实现用 1e-6，等于"只要升高一点都不算堆住"，
+       * 结果窄容器里被挤压的球永远被判成爬升，死线失效。
+       * 0.004/帧 ≈ 0.24/秒 —— 远小于真正的抛射速度（10~22/秒），
+       * 又能过滤掉挤压抖动。 */
+      danger_rise_thresh: 0.004,
+      /* 判定"这颗珠子算不算堆住"的速度上限（世界单位/秒）。
+       *
+       * 只统计本身速度低于它的珠子。默认 0.8：
+       *   · 下落中的球珠速通常 5~20 → 排除
+       *   · 堆实静止的球珠速 < 0.1     → 计入
+       * 这样空中翻滚的球不会因为"整球平均速度接近 0"被误判成停稳。 */
+      danger_bead_vmax: 0.8,
+      /* 死亡线「接触」判定的容差（世界单位）。
+       * 珠子竖直范围与危险线相交（含这点余量）才算真的压到线。
+       * 0.15 约等于最小珠半径的 1.3 倍，足够宽容但不虚判。 */
+      danger_contact_band: 0.15,
+      pool_center_gain: 0.35,  /* 质心对齐的软拉比例（1=硬设） */
+      pool_center_speed: 8.0,  /* 质心对齐的最大修正速度（世界单位/秒） */ /* 池球质心离出发线的**绝对**距离（所有球同高） */
+      pool_merge_band: 1.2,    /* 合并点离出发线多近算"顶部合并"（世界单位） */
+      /* 顶部球被自重压扁的强度。★ 上限 2.5。
+            之前误调到 4.5（为配合气压降低），实测峰值珠速从 1.06 涨到 1.98，
+            而扁度只从 1.49 变成 1.51 —— 亏本交易。 */
+      pool_squash: 2.5,
+
+      /* ---- 新球数值池：按「本局已合成出的最大值」分档 ----
+       *
+       * ★ 2026-11-29 改版（用户指定）
+       *
+       * 门槛用 highest（本局历史最高等级），不是分数。
+       * 三个档位（门槛是"值"）：
+       *   档 A：0      —— 还没合出 256
+       *   档 B：256    —— 已合出 256，还没到 1024
+       *   档 C：1024   —— 已合出 1024 及以上
+       *
+       * 概率（用户给定）：
+       *   A: 2:70%  4:20%  8:10%
+       *   B: 2:40%  4:20%  8:20%  16:20%
+       *   C: 2:15%  4:25%  8:30%  16:15%  32:10%  64:5%
+       *
+       * ★ 32 / 64 的冷却（用户要求"只能单个出现，前方至少有 10 个数"）：
+       *   出现一次 32 或 64 之后，要再抽便宜 10 次，才允许下一次 32/64。
+       *   冷却期内 32/64 从池子里剔除、其余权重重新归一化。
+       *   注意这会让它们的**实际**出现率低于标称值，见 README 的实测表。
+       */
+      pool_by_max: [
+        [0,    { 2: 70, 4: 20, 8: 10 }],
+        [256,  { 2: 40, 4: 20, 8: 20, 16: 20 }],
+        [1024, { 2: 15, 4: 25, 8: 30, 16: 15, 32: 10, 64: 5 }]
+      ],
+      /* 受冷却限制的大球数值 */
+      big_values: [32, 64],
+      /* 冷却：两次大球之间至少要隔这么多次抽签 */
+      big_cooldown: 10,
+
+      /* 旧的分数驱动池，保留作为 pool_by_max 缺失时的兼容路径 */
+      pool_tiers: [
+        [0,     { 2: 70, 4: 22, 8: 8 }],
+        [300,   { 2: 62, 4: 24, 8: 10, 16: 4 }],
+        [1200,  { 2: 50, 4: 26, 8: 15, 16: 7, 32: 2 }],
+        [3000,  { 2: 38, 4: 27, 8: 19, 16: 11, 32: 4, 64: 1 }],
+        [7000,  { 2: 26, 4: 24, 8: 22, 16: 16, 32: 8, 64: 3, 128: 1 }],
+        [15000, { 2: 16, 4: 18, 8: 22, 16: 21, 32: 14, 64: 6, 128: 2, 256: 1 }],
+        [30000, { 2: 10, 4: 14, 8: 18, 16: 22, 32: 18, 64: 10, 128: 5, 256: 2, 512: 1 }],
+        [60000, { 2: 8, 4: 12, 8: 16, 16: 21, 32: 18, 64: 12, 128: 7, 256: 4, 512: 2, 1024: 1 }]
+      ],
+
+      /* 保底：pool_tiers 为空时退回旧的指数衰减池（等级，不是数值）
+       * 1 = 值 2，2 = 值 4 …（不再包含等级 0 = 值 1） */
+      pool_spawn_pool: [1, 2, 3, 4],
+      pool_small_bias: 0.42,
+    };
+    if (over) for (var k in over) if (k in d) d[k] = over[k];
+    this._d = d;
+    for (var k2 in d) this[k2] = d[k2];
+  }
+
+  /* ================================================================ 工具 */
+  /* 两段式尺寸链：
+   *   等级 ≤ ratio_split        → r0 × ratio^level
+   *   等级 >  ratio_split        → r0 × ratio^split × ratio_late^(level-split)
+   *
+   * ratio_late 缺省（或等于 1）时自动退化成单一 ratio，
+   * 这样老的 Config 覆写（只给 ratio）行为不变。
+   */
+  function levelRadius(cfg, level) {
+    var split = cfg.ratio_split;
+    var late = cfg.ratio_late;
+    if (split === undefined || split === null) split = 9;
+    if (late === undefined || late === null || !(late > 0)) late = cfg.ratio;
+
+    if (level <= split) {
+      return cfg.r0 * Math.pow(cfg.ratio, level);
+    }
+    return cfg.r0 * Math.pow(cfg.ratio, split) * Math.pow(late, level - split);
+  }
+  function levelScore(level) {
+    return Math.pow(2, level) - 1;
+  }
+
+  /* 18 级配色（等级 1 起对应第 1 个颜色）。
+   * 超出的等级按取模循环。
+   */
+  var PALETTE = [
+      [246, 200, 200], [183, 215, 231], [185, 221, 190], [223, 196, 222], [239, 195, 164], [240, 224, 167],
+      [179, 220, 206], [60, 137, 188], [171, 220, 233], [235, 215, 190], [245, 178, 175], [245, 233, 217],
+      [248, 241, 152], [181, 218, 236], [222, 237, 201], [240, 149, 157], [197, 203, 231], [215, 208, 232]
+  ];
+  function levelColor(level) {
+    /* 等级从 1 开始对应第 1 个颜色（level=1 → PALETTE[0]） */
+    var i = (level - 1) % PALETTE.length;
+    if (i < 0) i += PALETTE.length;
+    return PALETTE[i];
+  }
+
+  /* ================================================================ 游戏 */
+  function Game(cfg, seed) {
+    var c = cfg || new Config();
+    this.cfg = c;
+    this.seed = seed || 0;
+
+    var K = c.K;
+    var cap = c.max_blobs;
+    var NB = cap * K;          /* 珠子总数上限 */
+
+    /* 珠子状态 */
+    this.px = new Float64Array(NB);
+    this.py = new Float64Array(NB);
+    this.pvx = new Float64Array(NB);
+    this.pvy = new Float64Array(NB);
+    this.rb = new Float64Array(NB);       /* 每颗珠子的半径 */
+
+    /* 每只球的属性 */
+    this.r = new Float64Array(cap);       /* 球半径（珠心所在圆的半径） */
+    this.x = new Float64Array(cap);       /* 质心 x（派生量） */
+    this.y = new Float64Array(cap);       /* 质心 y（派生量） */
+    this.massInv = new Float64Array(cap);
+    this.level = new Int32Array(cap);
+
+    this.n = 0;                /* 场上球数 */
+    this.pool = [];            /* 顶部待投球 */
+
+    this.score = 0;
+    this.chain = 0;
+    this.chainTimer = 0;
+    this.highest = 0;
+    this.overTimer = 0;
+    this.events = [];
+    this.dead = new Uint8Array(cap);
+    /* 合成后的"闪烁"计时（秒）。>0 时球不参与合成，但物理性质不变。
+       时长 = flash_base + flash_step × (level - 1) */
+    this.flash = new Float64Array(cap);
+    this.t = 0;
+    this.gameOver = false;
+
+    /* 32/64 冷却计数（见 pickPoolLevel / _noteSpawnLevel）
+     * spawnCount = 本局已抽签次数
+     * lastBigSpawnAt = 上次抽出 32/64 时的 spawnCount（-1 = 还没出过） */
+    this.spawnCount = 0;
+    this.lastBigSpawnAt = -1;
+
+    /* 宽相网格 */
+    this.gcols = 0;
+    this.grows = 0;
+    this.gcell = 0;
+    this.ginv = 0;
+    this.ghead = new Int32Array(0);
+    this.gnext = new Int32Array(NB);
+
+    /* 预计算槽位角度（标准圆上珠子的方位） */
+    this.slotC = new Float64Array(K);
+    this.slotS = new Float64Array(K);
+    this.slotA = new Float64Array(K);
+    for (var k = 0; k < K; k++) {
+      var a = -Math.PI / 2 + TAU * k / K;
+      this.slotA[k] = a;
+      this.slotC[k] = Math.cos(a);
+      this.slotS[k] = Math.sin(a);
+    }
+
+    /* ---- 顶部双弹簧 + 计量器 ---- */
+    var L0 = c.spring_len > 0 ? c.spring_len : c.W * 0.5;
+    this.springLen0 = L0;
+    this.gaugeMax = L0 * c.gauge_ratio;
+    this.springs = {
+      L: { side: -1, anchorX: 0, ball: null, len: 0, gauge: 0 },
+      R: { side: 1, anchorX: c.W, ball: null, len: 0, gauge: 0 }
+    };
+    /* ★ 规则是否已启用：首次合成后置 true，本局一直生效 */
+    this.poolRuleArmed = false;
+
+    /* 随机数（可复现） */
+    this.rndState = ((this.seed * 1103515245 + 12345) & 0x7fffffff) || 1;
+  }
+
+  /* ================================================================ 顶部球池 */
+
+  /* 找该侧最外侧的球（左弹簧找最左，右弹簧找最右） */
+  Game.prototype._outermost = function (side) {
+    var best = null, bestX = side < 0 ? 1e9 : -1e9;
+    for (var i = 0; i < this.pool.length; i++) {
+      var p = this.pool[i];
+      if (side < 0) { if (p.x < bestX) { bestX = p.x; best = p; } }
+      else { if (p.x > bestX) { bestX = p.x; best = p; } }
+    }
+    return best;
+  };
+
+  /* 重新绑定：每侧弹簧挂到该侧最外侧的球上 */
+  Game.prototype.rebindSprings = function () {
+    this.springs.L.ball = this._outermost(-1);
+    this.springs.R.ball = this._outermost(1);
+  };
+
+  /* 弹簧力：把球心拉向「原长」位置。
+     锚点在外缘，球在内侧 → 距离 dist = |ballX - anchorX|
+     · dist > 原长（球太靠内）→ 弹簧被压缩 → 往外推
+     · dist < 原长（球太靠外）→ 弹簧被拉伸 → 往里拉
+     · dist == 原长 → 平衡
+     这只对**球心**施加水平速度（用户指定：只需要弹簧特性，不画实体）。 */
+  Game.prototype.applySpringForces = function (dt) {
+    if (this._noPool) return;
+    var cfg = this.cfg, K = cfg.K;
+    var sides = [this.springs.L, this.springs.R];
+
+    for (var si = 0; si < 2; si++) {
+      var sp = sides[si];
+      var b = sp.ball;
+      if (!b || b.dead) continue;
+
+      var dx = b.x - sp.anchorX;
+      var dist = Math.abs(dx);
+      var dir = dx >= 0 ? 1 : -1;        /* 从锚点指向球的方向 */
+
+      /* 偏离量：>0 = 太靠内（弹簧被压缩），<0 = 太靠外（被拉伸） */
+      var ext = dist - this.springLen0;
+
+      /* ★ 用「弹簧阻尼系统」而不是裸力：
+       *
+       * 之前写成 `f = -k*ext - damp*v`，然后 `v += f/K*dt`，
+       * 量纲是错的 —— k 直接当加速度系数用，等效刚度过高。
+       * 实测 vx 从 -2.35 一路过冲到 -6.68 再回摆到 +3，
+       * 珠子峰值速度 7.8，表现为"顶部球疯狂抖动 + 旋转"。
+       *
+       * 正确做法：用阻尼振子的解析形式
+       *   ω = sqrt(k)        固有频率
+       *   ζ = damp / (2ω)    阻尼比（1.0 = 临界阻尼，不过冲）
+       *   a = -2ζω·v - ω²·ext
+       * 把 ζ 钳到 [0, 1.2]，保证默认参数是临界阻尼（不过冲、不回弹）。
+       */
+      var omega = Math.sqrt(Math.max(cfg.spring_k, 1e-6));
+      var zeta = cfg.spring_damp / (2 * omega);
+      if (zeta < 0.02) zeta = 0.02;
+      if (zeta > 1.2) zeta = 1.2;
+
+      /* 加速度（世界单位/秒²），只沿水平方向 */
+      var accel = -2 * zeta * omega * b.vx - omega * omega * ext * dir;
+
+      /* 均匀分配到所有珠子 = 质心受力 */
+      var dv = accel * dt;
+      var base = b.slot * K;
+      for (var k = 0; k < K; k++) {
+        this.pvx[base + k] += dv;
+      }
+    }
+  };
+
+  /* 顶部球被「出发线」托住：
+     球的顶面不许高过 bumper_y。
+     做法：整球下移到球顶贴线，并把向上速度清零（相当于支撑力）。
+     这样球会被自己的重量压扁、向两侧摊开 —— 水气球搁在杆上的样子。 */
+  Game.prototype.pinPoolToBar = function (dt) {
+    dt = dt || (1 / 120);
+    if (this._noPool) return;
+    var cfg = this.cfg, K = cfg.K;
+    var barY = cfg.bumper_y;
+    for (var i = 0; i < this.pool.length; i++) {
+      var b = this.pool[i];
+      if (b.dead) continue;
+      var base = b.slot * K, k;
+      /* 找球顶（y 最大） */
+      var top = -1e9;
+      for (k = 0; k < K; k++) if (this.py[base + k] > top) top = this.py[base + k];
+
+      /* ★ 用「软悬挂」而不是硬拉。
+       *
+       * 原来是无条件把球顶拉到 barY：球一旦被横向挤压、顶部珠子被压下去，
+       * top 变小 → dy 把整球往上抬 → 下一帧重力又压下 → 无限循环。
+       * 实测 4 个球时角速度 13.2、珠子速度 73，"疯狂旋转"就是这个。
+       *
+       * 现在：只在球顶**低于** barY 时补一个比例位移（软弹簧），
+       * 且限制单帧最大修正量，不做硬对齐。
+       */
+      /* ★ 悬挂的核心：位置对齐 + **竖直速度清零**。
+       *
+       * 踩过的坑：只改位置不清速度时，重力每帧给 vy 累加，
+       * 位置又被钉住 → 速度无处释放、无限累积。
+       * 实测 vy 从 -15.46 涨到 -15.81，珠子速度 16，
+       * 表现为"顶部球疯狂抖动 + 旋转"。
+       *
+       * 正确做法：悬挂状态下竖直方向应该是**静力平衡** ——
+       * 支撑力完全抵消重力，所以竖直速度必须清零（不是只清向上）。
+       */
+      /* ★ 悬挂 = 整球竖直位置锁定。
+       *
+       * 只做「位置对齐 + 竖直速度清零」，不掺任何弹簧力。
+       * 这样竖直方向是纯静力平衡：支撑力 = 重力，净加速度为零。
+       *
+       * 球的形变仍然自由 —— 珠子的**相对**位置不受限制，
+       * 所以球照样会被自重压扁（宽高比 1.2~1.3）。
+       */
+      /* ★ 对齐「质心」而不是「顶面」。
+       *
+       * 原来对齐顶面：大球压得更扁、高更小 → 质心更高；
+       * 小球压不扁 → 质心更低。实测质心极差 0.34（≈ 一个 r0），
+       * 看起来就是"高矮不齐"。
+       *
+       * 改成质心对齐后，所有球的中心在同一条线上，
+       * 大小差异只体现在顶/底略微参差 —— 这正是 sobosuba 的样子。
+       */
+      var cyBar = 0;
+      for (k = 0; k < K; k++) cyBar += this.py[base + k];
+      cyBar /= K;
+
+      /* ★ 质心固定在**同一条线**上（不随 r 变化）。
+       *
+       * 几何事实：球大小不同，「质心同高」和「顶面不超线」不能同时成立。
+       * 用户要求质心同高 → 大球顶部会更高、小球更低。
+       * 目标线 = barY - pool_center_offset（一个绝对值，不是 × r）。
+       */
+      var targetCy = barY - cfg.pool_center_offset;
+      var dy = targetCy - cyBar;
+
+      /* ★ 软对齐：按比例拉，不硬设。
+       *
+       * 硬设（py += dy）会让球完全没有竖直活动空间 ——
+       * 被横向挤压时只能"竖着长"，实测被拉长到 137%（高 1.74 / 直径 0.74）。
+       *
+       * 现在用比例 + 上限：既保持质心同高，又留一点形变余地。 */
+      var maxStep = cfg.pool_center_speed * dt;
+      var step = dy * cfg.pool_center_gain;
+      if (step > maxStep) step = maxStep;
+      else if (step < -maxStep) step = -maxStep;
+      if (Math.abs(step) > 1e-12) {
+        for (k = 0; k < K; k++) this.py[base + k] += step;
+        b.y += step;
+      }
+
+      /* ★ 只清「整球平均」的竖直速度，**保留珠子之间的相对速度**。
+       *
+       * 为什么不能逐个清零：那样球失去了被自身重力压缩的动力，
+       * 形状恒为正圆（实测宽高比 1.000、面积 100%），
+       * 完全看不出"被压扁" —— 那就不是水气球了。
+       *
+       * 正确的物理：悬挂 = 整球质心被托住（净竖直速度为零），
+       * 但球内部仍然受重力压缩（同比于质心的相对速度）。
+       */
+      var vyAvg = 0;
+      for (k = 0; k < K; k++) vyAvg += this.pvy[base + k];
+      vyAvg /= K;
+      /* 托住质心：把平均竖直速度扣掉 */
+      for (k = 0; k < K; k++) this.pvy[base + k] -= vyAvg;
+
+      /* ★ 模拟"被自身重力压扁"：上下对称挤压。
+       *
+       * 之前的错误：只给顶部珠子向下的速度。
+       * 结果球被上下拉长（实测高 = 直径 × 1.04~1.07，宽高比 0.80）——
+       * 因为质心被钉住，顶部往下压的同时底部没有支撑，
+       * 整个环被拉成竖长的椭圆。
+       *
+       * 正确做法：顶部珠子往下、底部珠子往上，**对称**压缩。
+       * 这样质心不动、形状变扁（宽高比 > 1）。
+       */
+      var squash = cfg.gravity * dt * cfg.pool_squash;
+      for (k = 0; k < K; k++) {
+        var ry = this.py[base + k] - b.y;      /* 相对质心的竖直偏移 */
+        if (ry > 0) this.pvy[base + k] -= squash;   /* 顶部：向下 */
+        else this.pvy[base + k] += squash;          /* 底部：向上 */
+      }
+    }
+  };
+
+  /* 顶部球之间的碰撞：让它们互相挤开。
+     不做珠子级碰撞（顶部区域小、球少，质心级足够），
+     只推动整个球 —— 这样"球多时两端被挤向外侧"的负反馈才成立。 */
+  Game.prototype.solvePoolCollisions = function () {
+    var pool = this.pool, i, j;
+    for (i = 0; i < pool.length - 1; i++) {
+      for (j = i + 1; j < pool.length; j++) {
+        var a = pool[i], b = pool[j];
+        if (a.dead || b.dead) continue;
+
+        var dx = b.x - a.x, dy = b.y - a.y;
+        var d2 = dx * dx + dy * dy;
+        var need = a.r + b.r;
+        if (d2 >= need * need || d2 < 1e-12) continue;
+
+        var d = Math.sqrt(d2);
+        var pen = need - d;
+        var nx = dx / d, ny = dy / d;
+
+        /* 按质量分配（r² ∝ 质量） */
+        var wa = b.r * b.r, wb = a.r * a.r;
+        var wsum = wa + wb;
+        var pa = pen * (wa / wsum) * 0.5;
+        var pb = pen * (wb / wsum) * 0.5;
+
+        /* 只移动质心（整球平移） */
+        this.shiftBlob(a, -nx * pa, -ny * pa);
+        this.shiftBlob(b, nx * pb, ny * pb);
+
+        /* ★ 同时消除「互相接近」的速度分量。
+           只改位置不改速度的话，两球会一直互相顶着，
+           位置修正每帧被转成动能（实测珠速 11~13、角速度 0.8）。 */
+        var rel = (a.vx - b.vx) * nx + (a.vy - b.vy) * ny;
+        if (rel > 0) {
+          var imp = -rel * 0.5 * this.cfg.pool_restitution;
+          var K2 = this.cfg.K, q;
+          for (q = 0; q < K2; q++) {
+            this.pvx[a.slot * K2 + q] += nx * imp;
+            this.pvy[a.slot * K2 + q] += ny * imp;
+            this.pvx[b.slot * K2 + q] -= nx * imp;
+            this.pvy[b.slot * K2 + q] -= ny * imp;
+          }
+          a.vx += nx * imp; a.vy += ny * imp;
+          b.vx -= nx * imp; b.vy -= ny * imp;
+        }
+      }
+    }
+    /* 只更新质心缓存，不改速度 —— 速度由积分/碰撞层负责，
+       在这里改速度会造成"位置修正被当成动能"的正反馈。 */
+    this.syncPool();
+  };
+
+  /* ★ 横向均匀分布：把顶部球推开到均匀间距。
+   *
+   * 为什么需要：球挤在一起时被左右夹住，面积守恒逼得它"竖着长"。
+   * 实测 3 个球间距 1.04（恰等于半径和），扁度只有 0.79。
+   * 推开之后每个球都有横向余量，才能真正被压扁（扁度 1.4+）。
+   *
+   * 做法：按球数算理想间距，给每个球一个横向速度修正。
+   * 用速度而不是位置，避免和 solvePoolCollisions 打架。
+   */
+  Game.prototype.spreadPool = function (dt) {
+    var cfg = this.cfg;
+    var n = this.pool.length;
+    if (n < 2) return;
+
+    /* 按半径排序（大球占更多空间） */
+    var arr = this.pool.slice().sort(function (a, b) { return a.x - b.x; });
+
+    /* 理想总宽 = 各球直径和 + 间隙 */
+    var totalD = 0, i;
+    for (i = 0; i < n; i++) totalD += arr[i].r * 2;
+    var gap = cfg.pool_spread_gap;
+    var usable = cfg.W - totalD - gap * (n + 1);
+    if (usable < 0) usable = 0;
+
+    /* 从左边开始依次排布 */
+    var cursor = gap + (usable * 0.5) ;
+    var k = cfg.pool_spread_k * dt;
+    for (i = 0; i < n; i++) {
+      var target = cursor + arr[i].r;
+      var dv = (target - arr[i].x) * k;
+      /* 限幅，避免抖动 */
+      var cap = cfg.pool_spread_speed * dt;
+      if (dv > cap) dv = cap;
+      else if (dv < -cap) dv = -cap;
+
+      var base = arr[i].slot * cfg.K, q;
+      for (q = 0; q < cfg.K; q++) this.pvx[base + q] += dv;
+
+      cursor += arr[i].r * 2 + gap;
+    }
+  };
+
+  /* 整球平移（珠子 + 质心 + 速度同步） */
+  Game.prototype.shiftBlob = function (blob, dx, dy) {
+    if (Math.abs(dx) < 1e-12 && Math.abs(dy) < 1e-12) return;
+    var K = this.cfg.K, base = blob.slot * K;
+    for (var k = 0; k < K; k++) {
+      this.px[base + k] += dx;
+      this.py[base + k] += dy;
+    }
+    blob.x += dx;
+    blob.y += dy;
+    this.x[blob.slot] += dx;
+    this.y[blob.slot] += dy;
+  };
+
+  /* 计量器 + 触发补球（每帧一次，不在子步里） */
+  Game.prototype.stepPoolSprings = function (dt) {
+    if (this._noPool) return;        /* 单元测试用：完全关闭顶部池 */
+    var sides = [this.springs.L, this.springs.R];
+    var spawnSide = 0;
+
+    /* ★ 保底：池子空了必须给一个球，否则玩家无球可投（不受规则启用限制）
+     *
+     * 注意第二个参数：以前写死成 0（= 值 1），绕过抽签池，
+     * 于是「最小球为值 2」的规则被这条保底打穿，场上照样出现「1」。
+     * 现在改用 cfg.min_level，与抽签池的钳制保持一致。
+     */
+    if (this.pool.length === 0 && !this.gameOver) {
+      var mnLv = (this.cfg.min_level === undefined || this.cfg.min_level === null)
+        ? 0 : this.cfg.min_level;
+      this.poolSpawn(this.rnd() < 0.5 ? -1 : 1, mnLv);
+      this.rebindSprings();
+      return;
+    }
+
+    /* 池内碰撞已在 step() 里解过（pin 之后），这里不再重复 */
+
+    for (var si = 0; si < 2; si++) {
+      var sp = sides[si];
+      var b = sp.ball;
+      if (!b || b.dead) { sp.len = 0; sp.gauge = 0; continue; }
+
+      /* ★ 计量器 = 弹簧当前长度（直接量，不做累积） */
+      sp.len = Math.abs(b.x - sp.anchorX);
+      sp.gauge = this.gaugeMax > 1e-9 ? sp.len / this.gaugeMax : 0;
+
+      /* 满值 → 该侧补球（一帧只补一侧） */
+      if (sp.gauge >= 1 && this.poolRuleArmed && !spawnSide) {
+        spawnSide = sp.side;
+      }
+    }
+
+    if (spawnSide) {
+      var s2 = spawnSide < 0 ? this.springs.L : this.springs.R;
+      s2.gauge = 0;
+      this.poolSpawn(spawnSide);
+      this.rebindSprings();
+    }
+  };
+
+  /* 按「本局已合成出的最大值」抽一个等级。
+   *
+   * 2026-11-29 改版：门槛从「分数」改成「本局最高合成值」。
+   * 原因：分数门槛（300/1200/3000/7000/…）和实测分数增长严重脱节 ——
+   * 一局 90 秒才 4500~6600 分，后四档永远摸不到，128 以上根本抽不出来。
+   * 改用 highest（本局历史最高等级）分档后，三档都能被真实触发。
+   *
+   * 配置见 cfg.pool_by_max（按门槛升序，取最后一个 highest >= 门槛 的档）
+   *
+   * 另外：32 / 64 有「冷却」——出现一次之后，要再过 big_cooldown 次抽签
+   * 才允许再次出现（用户要求「只能单个出现，前方至少 10 个数」）。
+   * 冷却期内会把 32/64 从池子里剔除再重新归一化。
+   */
+  Game.prototype.pickPoolLevel = function () {
+    var cfg = this.cfg;
+    var lo = (cfg.min_level === undefined || cfg.min_level === null) ? 0 : cfg.min_level;
+    var hi = (cfg.level_max === undefined || cfg.level_max === null) ? 18 : cfg.level_max;
+
+    var tiers = cfg.pool_by_max;
+    var useHighestKey = true;
+    if (!tiers || !tiers.length) {
+      tiers = cfg.pool_tiers;         /* 老配置的兼容路径 */
+      useHighestKey = false;
+    }
+
+    if (tiers && tiers.length) {
+      /* ★ 门槛单位必须是「值」，而 highest 存的是「等级」。
+       *
+       * highest = 8  表示合出了 2^8 = 256
+       * 门槛 256     表示「合出 256 之后」
+       * 所以这里要先把 highest 转成值再比，否则 8 >= 256 永远不成立，
+       * 三档会全部落到档 A（这个 bug 一开始就踩到了）。
+       */
+      var metric;
+      if (useHighestKey) {
+        metric = Math.pow(2, this.highest || 0);
+      } else {
+        metric = this.score;
+      }
+      var tier = tiers[0][1];
+      for (var i = 0; i < tiers.length; i++) {
+        if (metric >= tiers[i][0]) tier = tiers[i][1];
+        else break;
+      }
+
+      var lv0 = this._drawFromTier(tier, lo, hi);
+      if (lv0 >= 0) return lv0;
+    }
+
+    /* 保底：旧的指数衰减池 */
+    var pool = cfg.pool_spawn_pool;
+    var w = [], wtot = 0;
+    for (var j = 0; j < pool.length; j++) {
+      var ww = Math.pow(cfg.pool_small_bias, j);
+      w.push(ww); wtot += ww;
+    }
+    var r2 = this.rnd() * wtot, acc2 = 0, lv = pool[pool.length - 1];
+    for (var k = 0; k < pool.length; k++) {
+      acc2 += w[k];
+      if (r2 <= acc2) { lv = pool[k]; break; }
+    }
+    if (lv < lo) lv = lo;
+    if (lv > hi) lv = hi;
+    this._noteSpawnLevel(lv);
+    return lv;
+  };
+
+  /* 在某个档位里抽一次，处理 32/64 的冷却。
+   * 返回等级；若该档位完全抽不出来返回 -1。 */
+  Game.prototype._drawFromTier = function (tier, lo, hi) {
+    var cfg = this.cfg;
+    var bigs = cfg.big_values || [];
+    var cd = cfg.big_cooldown || 0;
+
+    /* 冷却是否已满：距上次出现大球已经过了 cd 次抽签 */
+    var allowBig = true;
+    if (cd > 0 && this.lastBigSpawnAt >= 0) {
+      if (this.spawnCount - this.lastBigSpawnAt < cd) allowBig = false;
+    }
+
+    for (var attempt = 0; attempt < 2; attempt++) {
+      var tot = 0, key;
+      for (key in tier) {
+        var v = +key;
+        if (attempt === 0 && !allowBig && bigs.indexOf(v) >= 0) continue;
+        tot += tier[key];
+      }
+      if (tot <= 0) continue;
+
+      var r = this.rnd() * tot, acc = 0;
+      for (key in tier) {
+        var v2 = +key;
+        if (attempt === 0 && !allowBig && bigs.indexOf(v2) >= 0) continue;
+        acc += tier[key];
+        if (r <= acc) {
+          var lv = Math.round(Math.log(v2) / Math.LN2);
+          if (lv < lo) lv = lo;
+          if (lv > hi) lv = hi;
+          this._noteSpawnLevel(lv);
+          return lv;
+        }
+      }
+      /* 第一轮没抽中（浮点边界）→ 第二轮去掉冷却限制兜底 */
+      allowBig = true;
+    }
+    return -1;
+  };
+
+  /* 记录一次生成，用于 32/64 的冷却计数 */
+  Game.prototype._noteSpawnLevel = function (lv) {
+    var cfg = this.cfg;
+    var v = Math.pow(2, lv);
+    var bigs = cfg.big_values || [];
+    this.spawnCount = (this.spawnCount || 0) + 1;
+    if (bigs.indexOf(v) >= 0) {
+      this.lastBigSpawnAt = this.spawnCount;
+    }
+  };
+
+  /* 生成一只顶部球：从指定侧水平滑入 */
+  Game.prototype.poolSpawn = function (side, forceLevel) {
+    var cfg = this.cfg, K = cfg.K;
+    if (this.pool.length >= cfg.max_blobs) return null;
+
+    /* 抽数值 */
+    var lv;
+    if (forceLevel !== undefined && forceLevel !== null) {
+      lv = forceLevel;
+    } else {
+      lv = this.pickPoolLevel();
+    }
+
+    /* ★ 统一钳制：forceLevel 也不能越界
+     *
+     * 之前只有 pickPoolLevel() 内部做钳制，而 forceLevel 走的是直通路径，
+     * 于是测试里 poolSpawn(0, 0) 就能造出「值 1」，保底补球也曾经这样打穿规则。
+     * 现在在这里兜住，任何入口都保证落在 [min_level, level_max]。
+     */
+    var lo = (cfg.min_level === undefined || cfg.min_level === null) ? 0 : cfg.min_level;
+    var hi = (cfg.level_max === undefined || cfg.level_max === null) ? 18 : cfg.level_max;
+    if (lv < lo) lv = lo;
+    if (lv > hi) lv = hi;
+
+    var rad = levelRadius(cfg, lv);
+    var rb = rad * cfg.bead_ratio;
+
+    /* 球心在出发线下方 0.5r（sob 实测：0r 会被天花板压出缺口，1r 就压不扁） */
+    var barY = cfg.bumper_y;
+    var cy = barY - rad * 0.5;
+    if (cy < rad + rb) cy = rad + rb;
+
+    /* 入场：从该侧边缘滑入 */
+    var margin = rad * 0.9;
+    var cx = side < 0 ? margin : cfg.W - margin;
+
+    /* ★ 2026-12-04 修复：生成位置避让
+     *
+     * 原实现把新球**无条件**放在固定位置（左墙 x=rad*0.9 或右墙 W-rad*0.9），
+     * 完全不检查那里有没有别的球。
+     * 当场上球恰好也在角落时，新球会**直接生成在对方体内** ——
+     * 实测开局第 1 帧就出现「两只值2 质心距 0.13、半径和 1.06」，
+     * 等于一出生就完全重合，之后怎么推都推不开（这就是"咬死"的一大来源）。
+     *
+     * 修法：沿顶部这条带找一个不和已有球重叠的位置。
+     *   · 先从期望的侧边开始，向中间逐格试探
+     *   · 找不到完全空的，就选「重叠最小」的那个位置
+     *   · 额外往下躲一点，避免和同高度的球叠住
+     */
+    if (cfg.spawn_avoid !== 0) {
+      var bestX = cx, bestPen = Infinity;
+      var yTest = cy;
+      var steps = 9;
+      for (var sTry = 0; sTry < steps; sTry++) {
+        /* 试探顺序：先原位，然后交替向中间偏移 */
+        var t2 = (sTry + 1) >> 1;
+        var dir = (sTry % 2 === 1) ? 1 : -1;
+        if (sTry === 0) { t2 = 0; dir = 0; }
+        var xTry = cx + dir * t2 * (cfg.W * 0.09);
+        xTry = Math.max(rad * 0.6, Math.min(cfg.W - rad * 0.6, xTry));
+
+        /* 该位置的最大重叠量 */
+        var pen = 0;
+        for (var q = 0; q < this.n; q++) {
+          var qdx = this.x[q] - xTry, qdy = this.y[q] - yTest;
+          var qd = Math.sqrt(qdx * qdx + qdy * qdy);
+          var need = this.r[q] + rad;
+          if (qd < need) {
+            var p = need - qd;
+            if (p > pen) pen = p;
+          }
+        }
+        if (pen < bestPen) { bestPen = pen; bestX = xTry; }
+        if (bestPen <= 1e-6) break;      /* 完全空位，直接用 */
+      }
+      cx = bestX;
+    }
+
+    /* 走 add() 分配珠子槽位，然后引用回来 */
+    var slot = this.add(cx, cy, 0, 0, lv);
+    if (slot < 0) return null;
+
+    var blob = {
+      slot: slot,
+      level: lv,
+      x: cx, y: cy, vx: 0, vy: 0,
+      r: rad, rb: rb,
+      entryX: cx,
+      entryT: 0,
+      isPool: true,
+      dead: false
+    };
+    this.pool.push(blob);
+    return blob;
+  };
+
+  /* 线性同余随机（确定性，便于测试复现） */
+  Game.prototype.rnd = function () {
+    this.rndState = (this.rndState * 1103515245 + 12345) & 0x7fffffff;
+    return this.rndState / 0x7fffffff;
+  };
+
+  /* ---------------------------------------------------------------- 生成 */
+  /* 加一只球，返回索引（失败返回 -1） */
+  Game.prototype.add = function (cx, cy, vx, vy, level) {
+    var cfg = this.cfg, K = cfg.K;
+    if (this.n >= cfg.max_blobs) return -1;
+
+    var i = this.n;
+    var base = i * K;
+    var r = levelRadius(cfg, level);
+    var rb = r * cfg.bead_ratio;
+
+    this.r[i] = r;
+    this.level[i] = level;
+    this.massInv[i] = 1 / (r * r);        /* 面积 ∝ r²，越大的球越"重" */
+    this.x[i] = cx;
+    this.y[i] = cy;
+    this.flash[i] = 0;      /* 槽位复用：清掉残留闪烁 */
+
+    /* 摆成标准圆（顶部朝上开始） */
+    for (var k = 0; k < K; k++) {
+      var t = base + k;
+      var a = -Math.PI / 2 + TAU * k / K;
+      this.px[t] = cx + Math.cos(a) * r;
+      this.py[t] = cy + Math.sin(a) * r;
+      this.pvx[t] = vx;
+      this.pvy[t] = vy;
+      this.rb[t] = rb;
+    }
+    this.n++;
+    return i;
+  };
+
+  /* 从珠子重算质心（渲染/合并用） */
+  Game.prototype.refreshCenters = function () {
+    var K = this.cfg.K;
+    for (var i = 0; i < this.n; i++) {
+      var base = i * K, sx = 0, sy = 0;
+      for (var k = 0; k < K; k++) {
+        sx += this.px[base + k];
+        sy += this.py[base + k];
+      }
+      this.x[i] = sx / K;
+      this.y[i] = sy / K;
+    }
+  };
+
+  /* 平均速度（合并判定、静止判据用） */
+  /* 同步顶部球的质心 + 速度（它们也在珠子数组里） */
+  Game.prototype.syncPool = function () {
+    var K = this.cfg.K;
+    for (var i = 0; i < this.pool.length; i++) {
+      var b = this.pool[i];
+      if (b.dead) continue;
+      var base = b.slot * K, sx = 0, sy = 0, svx = 0, svy = 0;
+      for (var k = 0; k < K; k++) {
+        sx += this.px[base + k]; sy += this.py[base + k];
+        svx += this.pvx[base + k]; svy += this.pvy[base + k];
+      }
+      b.x = sx / K; b.y = sy / K;
+      b.vx = svx / K; b.vy = svy / K;
+    }
+  };
+
+  Game.prototype.vxOf = function (i) {
+    var K = this.cfg.K, base = i * K, s = 0;
+    for (var k = 0; k < K; k++) s += this.pvx[base + k];
+    return s / K;
+  };
+  Game.prototype.vyOf = function (i) {
+    var K = this.cfg.K, base = i * K, s = 0;
+    for (var k = 0; k < K; k++) s += this.pvy[base + k];
+    return s / K;
+  };
+
+  /* 多边形面积（shoelace） */
+  Game.prototype.areaOf = function (i) {
+    var K = this.cfg.K, base = i * K, A = 0;
+    for (var k = 0; k < K; k++) {
+      var a = base + k, b = base + ((k + 1) % K);
+      A += this.px[a] * this.py[b] - this.px[b] * this.py[a];
+    }
+    return Math.abs(A) * 0.5;
+  };
+
+  /* 宽高比（测试用）：包围盒 宽/高 */
+  Game.prototype.aspectOf = function (i) {
+    var K = this.cfg.K, base = i * K;
+    var x0 = 1e9, x1 = -1e9, y0 = 1e9, y1 = -1e9;
+    for (var k = 0; k < K; k++) {
+      var t = base + k;
+      if (this.px[t] < x0) x0 = this.px[t];
+      if (this.px[t] > x1) x1 = this.px[t];
+      if (this.py[t] < y0) y0 = this.py[t];
+      if (this.py[t] > y1) y1 = this.py[t];
+    }
+    var w = x1 - x0, h = y1 - y0;
+    return h > 1e-9 ? w / h : 1;
+  };
+
+  /* ================================================================ 物理 */
+
+  /* 张力：相邻珠子距离约束 */
+  Game.prototype.solveTension = function () {
+    var cfg = this.cfg, K = cfg.K, stiff = cfg.tension_stiff;
+    var sinT = Math.sin(Math.PI / K);
+    for (var i = 0; i < this.n; i++) {
+      var base = i * K;
+      var rest = 2 * this.r[i] * sinT;
+      for (var k = 0; k < K; k++) {
+        var a = base + k;
+        var b = base + ((k + 1) % K);
+        var dx = this.px[b] - this.px[a];
+        var dy = this.py[b] - this.py[a];
+        var d = Math.sqrt(dx * dx + dy * dy);
+        if (d < 1e-9) continue;
+        var corr = (d - rest) / d * 0.5 * stiff;
+        this.px[a] += dx * corr;
+        this.py[a] += dy * corr;
+        this.px[b] -= dx * corr;
+        this.py[b] -= dy * corr;
+      }
+    }
+  };
+
+  /* 气压：按面积误差沿外法线给每颗珠子加速度（直接改速度） */
+  Game.prototype.applyPressure = function (dt) {
+    var cfg = this.cfg, K = cfg.K;
+    var sinT = Math.sin(TAU / K);
+    var wP2 = cfg.press_freq * cfg.press_freq;   /* ω² */
+
+    for (var i = 0; i < this.n; i++) {
+      var base = i * K, r = this.r[i];
+      if (!(r > 1e-9)) continue;
+
+      /* 当前面积 */
+      var A2 = 0;
+      for (var k = 0; k < K; k++) {
+        var a1 = base + k, b1 = base + ((k + 1) % K);
+        A2 += this.px[a1] * this.py[b1] - this.px[b1] * this.py[a1];
+      }
+      var A = Math.abs(A2) * 0.5;
+      var restA = 0.5 * K * r * r * sinT;
+
+      /* 面积误差 → 径向位移量（按半径缩放，量纲才对） */
+      var s = A > 1e-9 ? Math.sqrt(restA / A) : 1.3;
+      var dRad = (s - 1.0) * r;
+      var capD = cfg.press_cap * r;
+      if (dRad > capD) dRad = capD;
+      else if (dRad < -capD) dRad = -capD;
+
+      /* 每颗珠子沿外法线施加 */
+      for (var k2 = 0; k2 < K; k2++) {
+        var idx = base + k2;
+        var kp = (k2 + K - 1) % K;
+        var kn = (k2 + 1) % K;
+
+        /* 外法线 = 相邻两点连线的垂直（这样极端形变时也稳定） */
+        var e1x = this.px[idx] - this.px[base + kp];
+        var e1y = this.py[idx] - this.py[base + kp];
+        var e2x = this.px[base + kn] - this.px[idx];
+        var e2y = this.py[base + kn] - this.py[idx];
+        var nx = e1y + e2y;
+        var ny = -e1x - e2x;
+        var nl = Math.sqrt(nx * nx + ny * ny);
+        if (nl < 1e-9) { nx = this.slotC[k2]; ny = this.slotS[k2]; }
+        else { nx /= nl; ny /= nl; }
+
+        /* ★ 速度层施力：加速度 = ω² · dRad */
+        var acc = wP2 * dRad;
+        this.pvx[idx] += nx * acc * dt;
+        this.pvy[idx] += ny * acc * dt;
+      }
+    }
+  };
+
+  /* ================================================================ 碰撞 */
+
+  /* 宽相：均匀网格 */
+  Game.prototype.buildGrid = function () {
+    var cfg = this.cfg, K = cfg.K, n = this.n;
+    if (n <= 0) return;
+
+    var maxRb = 0;
+    for (var i = 0; i < n; i++) {
+      var rb = this.rb[i * K];
+      if (rb > maxRb) maxRb = rb;
+    }
+    /* ★ cell 应该等于「两颗珠子可能接触的最大距离」= 2·maxRb。
+     *
+     * 原来用 max(cfg.cell=0.55, maxRb*2) → 取到 0.55，
+     * 而接触距离只有 2·rb（实测 0.25）—— cell 是它的 2.2 倍。
+     * 于是查 9 个格子会扫到大量根本不接触的珠子
+     * （实测单格最多 12 颗、每帧 38899 次 contactPair 但命中率仅 9%）。
+     *
+     * 1.15 是余量：保证 2·maxRb 范围内一定能在相邻格找到。
+     * cell_min 防止珠子极小时格数爆炸。
+     */
+    var cell = Math.max(maxRb * 2.0 * 1.15, cfg.cell_min);
+    var cols = Math.max(1, Math.floor(cfg.W / cell) + 3);
+    var rows = Math.max(1, Math.floor(cfg.H / cell) + 3);
+    var total = cols * rows;
+
+    if (this.ghead.length < total) this.ghead = new Int32Array(total);
+    this.gcols = cols;
+    this.grows = rows;
+    this.gcell = cell;
+
+    for (var c = 0; c < total; c++) this.ghead[c] = -1;
+
+    var inv = 1.0 / cell;
+    var nb = n * K;
+    for (var b = 0; b < nb; b++) {
+      var gx = Math.floor((this.px[b] + 1) * inv);
+      var gy = Math.floor((this.py[b] + 1) * inv);
+      if (!(gx >= 0)) gx = 0; else if (gx >= cols) gx = cols - 1;
+      if (!(gy >= 0)) gy = 0; else if (gy >= rows) gy = rows - 1;
+      var ci = gy * cols + gx;
+      this.gnext[b] = this.ghead[ci];
+      this.ghead[ci] = b;
+    }
+    this.ginv = inv;
+  };
+
+  /* 窄相：圆-圆 */
+  /* 珠子级碰撞检测。
+   *
+   * ★ 分两个阶段：
+   *   1) 同球内部：按**固定索引**配对，不走空间网格
+   *   2) 跨球：走网格 + 球对粗筛
+   *
+   * 为什么同球要单独处理：
+   *   同一只球的 16 颗珠子，相邻关系是固定的（第 k 颗与第 k+d 颗）。
+   *   d=1 相邻由张力负责；d>=2 才可能自交。
+   *   实测它们原来占 6371/11014 = **58%** 的 contactPair 调用，
+   *   但走网格查询纯属浪费 —— 索引关系是已知的。
+   *
+   * selfWin 的取值依据：
+   *   测了 5 种极端场景（单个大球、小球堆叠、大球落地被压扁、
+   *   高速落地、18 球密集堆满），出现重叠的最大索引间隔是 **d=2**。
+   *   取 5 有充足余量（16 颗珠子的环，d>=6 被凸性排除）。
+   */
+  Game.prototype.solveContacts = function () {
+    var cfg = this.cfg, K = cfg.K, n = this.n;
+    if (n < 1) return;
+    if (!(this.ginv > 0)) return;
+
+    var stiff = cfg.contact_stiff;
+    var soft = cfg.contact_soft;
+    var selfWin = cfg.self_contact_window;
+
+    /* ---- 阶段 1：同球内部自交（固定索引，不走网格）---- */
+    for (var si = 0; si < n; si++) {
+      var sbase = si * K;
+      for (var k1 = 0; k1 < K; k1++) {
+        var t1 = sbase + k1;
+        var rb1 = this.rb[t1];
+        var px1 = this.px[t1], py1 = this.py[t1];
+        for (var dd = 2; dd <= selfWin; dd++) {
+          var k2 = k1 + dd;
+          if (k2 >= K) break;
+          var t2 = sbase + k2;
+          var dxs = px1 - this.px[t2], dys = py1 - this.py[t2];
+          var rss = rb1 + this.rb[t2];
+          if (dxs * dxs + dys * dys < rss * rss) {
+            this.contactPair(t1, t2, rb1, stiff, soft);
+          }
+        }
+      }
+    }
+
+    if (n < 2) return;
+
+    /* ---- 阶段 1.5：球体互斥（★ 2026-11-29 新增，修「小球被大球吞没」）----
+     *
+     * 问题现象（用户反馈）：大球合出来后，小球会被"吃"进去很久出不来。
+     *
+     * 根因（实测确认）：
+     *   跨球碰撞是**逐珠对**的 —— 只有两颗珠子的圆重叠时才推。
+     *   而大球的珠子之间是有缝隙的：
+     *     相邻珠间距 = 2R·sin(π/16) ≈ 0.39R
+     *     最小球的珠直径 = 2 × 0.215 × R_min
+     *   实测从值 4 往上，**所有等级**的珠间距都大于最小球的珠直径，
+     *   于是小球珠子能从缝里挤进去，一旦进去就卡在环内出不来。
+     *   实测：值4096 大球 / 值2 小球 → 质心距 1.41 < 环半径 3.02（进去了）
+     *
+     * 修法：把每只球近似成**实心圆盘**，做两级排斥：
+     *   (1) 两只球的质心距 < 两球半径和 —— 互相推开
+     *   (2) 任何珠子落进别球的盘内 —— 沿径向推到盘边
+     * 这样大球环内是"禁区"，小球进不去，也就不存在咬死。
+     *
+     * 注意：这里只改位置、并按 contact_vel_share 的规则记位移，
+     * 不直接改速度，避免像之前的 pin 那样产生正反馈。
+     */
+    if (cfg.disk_repel > 0) {
+      this.solveDiskRepel(stiff);
+    }
+
+    /* ---- 阶段 2：跨球碰撞（网格，跳过同球）---- */
+    var cols = this.gcols, rows = this.grows;
+    var head = this.ghead, next = this.gnext;
+    var inv = this.ginv, nb = n * K;
+    var total = cols * rows;
+
+    for (var a = 0; a < nb; a++) {
+      var gx = Math.floor((this.px[a] + 1) * inv);
+      var gy = Math.floor((this.py[a] + 1) * inv);
+      if (!(gx >= 0 && gx < cols && gy >= 0 && gy < rows)) continue;
+
+      var ia = (a / K) | 0;
+      var rbA = this.rb[a];
+
+      for (var oy = -1; oy <= 1; oy++) {
+        var yy = gy + oy;
+        if (yy < 0 || yy >= rows) continue;
+        for (var ox = -1; ox <= 1; ox++) {
+          var xx = gx + ox;
+          if (xx < 0 || xx >= cols) continue;
+          var ci = yy * cols + xx;
+          if (ci < 0 || ci >= total) continue;
+
+          var q = head[ci];
+          var guard = 0;
+          while (q !== -1) {
+            if (!(q >= 0 && q < nb)) break;
+            /* ★ 只处理跨球：同球已由阶段 1 覆盖 */
+            if (q > a && ((q / K) | 0) !== ia) {
+              this.contactPair(a, q, rbA, stiff, soft);
+            }
+            q = next[q];
+            if (++guard > nb) break;
+          }
+        }
+      }
+    }
+  };
+
+  /* ================================================================
+   * 球体互斥：把每只球当成实心圆盘，禁止别的球挤进来
+   *
+   * 解决的问题：逐珠碰撞留有空隙，小球珠子会从大球珠缝里钻进去，
+   * 进去之后被环包住、很久出不来（用户反馈的"咬死 / 吞没"）。
+   *
+   * 2026-12-04 重写（方案 A + B）：
+   *
+   * 【A】盘半径从 r 改成 r + rb
+   *   原来 lim = lastR - this.rb[b]  → 盘半径 = r - rb，
+   *   而珠子中心本来就在半径 r 的环上，所以珠心要进到球心附近才触发。
+   *   实测 2.93 亿次检查只命中 750 次（0.00003%），等于没生效。
+   *   改成 r + rb 后，"珠子进入对方外轮廓以内"就会被推。
+   *
+   * 【B】深度重叠强制分离
+   *   重叠深度超过 rr * deepFrac 时，不再按 push 比例小步修正，
+   *   而是**一次性推到完全分离**，并给一个稳定的分离方向
+   *   （质心几乎重合时用历史速度方向，没有则用固定角度，避免随机乱转）。
+   *
+   * 这两条都不改速度，只改位置；位移仍按 contact_vel_share 写回，
+   * 避免像 pin 那样产生正反馈。
+   * ================================================================ */
+  Game.prototype.solveDiskRepel = function (stiff) {
+    var cfg = this.cfg, K = cfg.K, n = this.n;
+    if (n < 2) return;
+
+    var skin = cfg.disk_skin;              /* 盘半径余量 */
+    var push = cfg.disk_push;              /* 普通重叠的单次修正比例 */
+    var deepFrac = cfg.disk_deep_frac;     /* 深度重叠阈值（占半径和的比例） */
+    var beadSkin = cfg.disk_bead_skin;     /* 珠子级：盘半径是否含珠半径 */
+
+    /* ---- (1) 球对级：质心距小于半径和就互推 ----
+     *
+     * ★ 2026-12-04：默认关闭（disk_pair_level = 0）
+     *
+     * 实测依据（3 seed × 60 秒对局，两种配置完全同参）：
+     *   球对级 ON ：吞没帧 5，平均最多卡 2.0 颗，最大重叠 0.39
+     *   球对级 OFF：吞没帧 5，平均最多卡 2.0 颗，最大重叠 0.39  ← 一模一样
+     *
+     * 也就是说**它防吞没毫无贡献** —— 珠子级防线（盘半径 r + rb）已经完全覆盖。
+     *
+     * 而它的代价极大：把质心距硬性限制在 ≥ 半径和，等于**禁止两球被压扁时
+     * 质心靠近**。而"软"的本质正是接触面压平、质心靠近：
+     *   球对级 ON ：凹陷度 0.513，质心最多靠近 0.00
+     *   球对级 OFF：凹陷度 0.765，质心最多靠近 2.21  ← 软度完全恢复
+     *
+     * 所以默认关掉。需要时可以在调参面板里打开对比。
+     */
+    if (cfg.disk_pair_level) {
+      for (var i = 0; i < n; i++) {
+        var ri = this.r[i] * skin;
+        for (var j = i + 1; j < n; j++) {
+          var rj = this.r[j] * skin;
+          var dx = this.x[j] - this.x[i];
+          var dy = this.y[j] - this.y[i];
+          var d2 = dx * dx + dy * dy;
+          var rr = ri + rj;
+          if (d2 >= rr * rr) continue;
+
+          var d = Math.sqrt(d2);
+          var nx, ny;
+          if (d > 1e-9) {
+            nx = dx / d; ny = dy / d;
+          } else {
+            /* ★ 质心几乎完全重合：方向不确定。
+             * 如果这里随便取方向，两个球会绕着重合点乱转（用户实测现象）。
+             * 用「历史相对速度」定方向；没有速度就用黄金角做确定方向。 */
+            var rvx = this.vxOf(j) - this.vxOf(i);
+            var rvy = this.vyOf(j) - this.vyOf(i);
+            var rl = Math.sqrt(rvx * rvx + rvy * rvy);
+            if (rl > 1e-6) { nx = rvx / rl; ny = rvy / rl; }
+            else {
+              var ang = (i * 2.399963) % (Math.PI * 2);   /* 黄金角，确定性分散 */
+              nx = Math.cos(ang); ny = Math.sin(ang);
+            }
+            d = 0;
+          }
+
+        /* ★ 方案 B：深度重叠 → 一次性完全分离 */
+        var pen;
+        if (d < rr * deepFrac) {
+          pen = (rr - d);                 /* 直接推到刚好分开 */
+        } else {
+          pen = (rr - d) * push * stiff;  /* 普通重叠：按比例小步修正 */
+        }
+
+        var wi = this.massInv[i], wj = this.massInv[j];
+        var wsum = wi + wj;
+        if (wsum < 1e-12) continue;
+        var wa = wi / wsum, wb = wj / wsum;
+
+          this.shiftBlobLite(i, -nx * pen * wa, -ny * pen * wa);
+          this.shiftBlobLite(j, nx * pen * wb, ny * pen * wb);
+        }
+      }
+    }
+
+    /* ---- (2) 珠子级：珠子不许进入别球的盘内 ---- */
+    var lastOwner = -1, lastR = 0, lastX = 0, lastY = 0;
+    for (var b = 0; b < n * K; b++) {
+      var owner = (b / K) | 0;
+      var bx = this.px[b], by = this.py[b];
+
+      for (var t = 0; t < n; t++) {
+        if (t === owner) continue;
+        var tr = this.r[t];
+        /* 优化：同一只球连续处理时复用上一次的盘参数 */
+        if (t !== lastOwner) {
+          lastOwner = t;
+          lastR = tr * skin;
+          lastX = this.x[t];
+          lastY = this.y[t];
+        }
+        var ddx = bx - lastX, ddy = by - lastY;
+        var dd2 = ddx * ddx + ddy * ddy;
+
+        /* ★ 方案 A 的关键修复（2026-12-04）
+         *
+         * 旧：lim = lastR - this.rb[b]
+         *     盘半径 = r − rb，而珠心本来就在半径 r 的环上，
+         *     所以珠心要钻到球心附近才触发。
+         *     实测 2.93 亿次检查只命中 750 次（0.00003%），等于没生效。
+         *
+         * 新：lim = lastR + this.rb[b] * beadSkin
+         *     盘半径 = r + rb，正好覆盖对方的**外轮廓**。
+         *     「珠子进入对方外轮廓以内」就会被推开，而不是等它钻进核心。
+         *
+         * beadSkin = 1.0 时盘边正好贴外轮廓；
+         * 略小于 1（如 0.9）可以让视觉上有轻微贴合感但不吞没。
+         */
+        var lim = lastR + this.rb[b] * beadSkin;
+        if (lim <= 0) continue;
+        if (dd2 >= lim * lim) continue;
+
+        var dd = Math.sqrt(dd2);
+        if (dd < 1e-9) {
+          /* 正好在圆心：给一个确定性的方向，避免 NaN */
+          ddx = 0.001; ddy = 1; dd = 1.0000005;
+        }
+        var ux = ddx / dd, uy = ddy / dd;
+        var pen2 = (lim - dd) * push;
+        this.px[b] += ux * pen2;
+        this.py[b] += uy * pen2;
+        /* 记录位移（只有 >=0.15 的部分会写回速度，见 syncVelocity） */
+        if (this._cDx) { this._cDx[b] += ux * pen2; this._cDy[b] += uy * pen2; }
+        bx = this.px[b]; by = this.py[b];
+      }
+    }
+
+    /* 质心缓存重算（后面 tryMerge / 渲染都要用） */
+    this.refreshCenters();
+  };
+
+  /* 整球平移的轻量版：只动珠子 + 记录位移，不逐帧重算质心
+   * （solveDiskRepel 结束时统一 refreshCenters） */
+  Game.prototype.shiftBlobLite = function (i, dx, dy) {
+    if (Math.abs(dx) < 1e-12 && Math.abs(dy) < 1e-12) return;
+    var K = this.cfg.K, base = i * K;
+    for (var k = 0; k < K; k++) {
+      this.px[base + k] += dx;
+      this.py[base + k] += dy;
+      if (this._cDx) { this._cDx[base + k] += dx; this._cDy[base + k] += dy; }
+    }
+    this.x[i] += dx;
+    this.y[i] += dy;
+  };
+
+  Game.prototype.contactPair = function (a, b, rbA, stiff, soft) {
+    var K = this.cfg.K;
+    var ia = (a / K) | 0, ib = (b / K) | 0;
+    var ka = a - ia * K, kb = b - ib * K;
+
+    if (ia === ib) {
+      /* 同一只球：相邻珠子由张力负责，跳过 */
+      var dk = Math.abs(ka - kb);
+      if (dk === 1 || dk === K - 1) return;
+    }
+
+    var rbB = this.rb[b];
+    var rsum = rbA + rbB;
+    var dx = this.px[a] - this.px[b];
+    var dy = this.py[a] - this.py[b];
+    var d2 = dx * dx + dy * dy;
+    if (d2 >= rsum * rsum || d2 < 1e-12) return;
+
+    var d = Math.sqrt(d2);
+    var nx = dx / d, ny = dy / d;
+
+    /* 接触软化：只降低修正强度，不削掉可修正量 */
+    var softness = 1.0;
+    if (ia !== ib) {
+      softness = 1.0 - soft * 0.5;
+      if (softness < 0.1) softness = 0.1;
+    }
+    var pen = (rsum - d) * softness * stiff;
+
+    var wi = this.massInv[ia], wj = this.massInv[ib];
+    var wsum = wi + wj;
+    var wa = wi / wsum, wb = wj / wsum;
+
+    var dxa = nx * pen * wa, dya = ny * pen * wa;
+    var dxb = -nx * pen * wb, dyb = -ny * pen * wb;
+    this.px[a] += dxa; this.py[a] += dya;
+    this.px[b] += dxb; this.py[b] += dyb;
+
+    /* ★ 记录碰撞位移：syncVelocity 里只按 contact_vel_share 的比例
+       写回速度。全量写回会让"分离"变成持续上推力 ——
+       实测上球会一路加速向上（vy=3.0），永远落不下来。 */
+    if (this._cDx) {
+      this._cDx[a] += dxa; this._cDy[a] += dya;
+      this._cDx[b] += dxb; this._cDy[b] += dyb;
+    }
+    /* ★ 2026-12-04：标记"这两只球本子步撞过"，供 integrate 判断是否阻尼 */
+    if (this._hit) { this._hit[ia] = 1; this._hit[ib] = 1; }
+  };
+
+  /* ================================================================ 玩法 */
+
+  /* 从池里发射一只球（瞄准 + 投掷） */
+  Game.prototype.launch = function (blob, vx, vy) {
+    var i = this.pool.indexOf(blob);
+    if (i < 0) return false;
+
+    var K = this.cfg.K, base = blob.slot * K;
+    for (var k = 0; k < K; k++) {
+      this.pvx[base + k] = vx;
+      this.pvy[base + k] = vy;
+    }
+    blob.isPool = false;
+    this.pool.splice(i, 1);
+    this.rebindSprings();
+    return true;
+  };
+
+  /* 合并：同值球接触 → 翻倍
+     ★ 合并判定必须用「轮廓距离」而不是圆心距 ——
+       球被压扁后圆心距会小于半径和，用圆心距会误判。
+     这里用「珠子最近距离」，简单可靠。 */
+  /* 两球珠子之间的最近距离（负数 = 重叠） */
+  Game.prototype._beadGap = function (i, j) {
+    var K = this.cfg.K;
+    var b1 = i * K, b2 = j * K;
+    var best = 1e9;
+    for (var a = 0; a < K; a++) {
+      var t1 = b1 + a;
+      var ax = this.px[t1], ay = this.py[t1], ra = this.rb[t1];
+      for (var b = 0; b < K; b++) {
+        var t2 = b2 + b;
+        var ddx = ax - this.px[t2], ddy = ay - this.py[t2];
+        var d = Math.sqrt(ddx * ddx + ddy * ddy) - ra - this.rb[t2];
+        if (d < best) best = d;
+      }
+    }
+    return best;
+  };
+
+  Game.prototype.tryMerge = function () {
+    if (this._noMerge) return 0;      /* 单元测试用：关闭合并 */
+    var cfg = this.cfg, K = cfg.K;
+    if (this.n < 2) return 0;
+    this.refreshCenters();
+
+    var mergedCount = 0;
+    var changed = true;
+    var guard = 0;
+
+    while (changed && guard++ < 20) {
+      changed = false;
+      for (var i = 0; i < this.n - 1 && !changed; i++) {
+        if (this.dead && this.dead[i]) continue;
+        for (var j = i + 1; j < this.n; j++) {
+          if (this.dead && this.dead[j]) continue;
+          if (this.level[i] !== this.level[j]) continue;
+          /* 最高等级 18（对应最后一个配色） */
+          if (this.level[i] >= cfg.level_max) continue;
+          /* ★ 闪烁中的球不参与合成（物理照常） */
+          if (this.flash[i] > 0 || this.flash[j] > 0) continue;
+
+          /* 粗筛：圆心距 */
+          var dx = this.x[j] - this.x[i], dy = this.y[j] - this.y[i];
+          var reach = this.r[i] + this.r[j] + this.rb[i * K] * 2.5;
+          if (dx * dx + dy * dy > reach * reach) continue;
+
+          /* 精筛：珠子最近距离 */
+          var gap = this._beadGap(i, j);
+          if (gap > cfg.merge_gap * this.rb[i * K]) continue;
+
+          this._doMerge(i, j);
+          mergedCount++;
+          changed = true;
+          break;
+        }
+      }
+    }
+    return mergedCount;
+  };
+
+  /* 执行合并：i 和 j 合成一只新球（等级 +1） */
+  Game.prototype._doMerge = function (i, j) {
+    var cfg = this.cfg, K = cfg.K;
+    var newLevel = this.level[i] + 1;
+
+    /* 位置取中点，速度取平均 */
+    var mx = (this.x[i] + this.x[j]) * 0.5;
+    var my = (this.y[i] + this.y[j]) * 0.5;
+    var mvx = (this.vxOf(i) + this.vxOf(j)) * 0.5;
+    var mvy = (this.vyOf(i) + this.vyOf(j)) * 0.5;
+
+    /* 空中合并判定（两球都在下落且位置较高） */
+    var bothFalling = this.vyOf(i) < -1 && this.vyOf(j) < -1;
+    var inAir = my > cfg.air_merge_min_y && bothFalling;
+
+    /* ★ 合并 = 删掉 i 和 j 两颗球。
+     *
+     * 池引用完全交给 _removeBlob 处理（它已经做对了），
+     * 这里**不要**再自己清一遍 —— 之前就是两处逻辑打架：
+     *   _removeBlob 把引用从 last 改到 i，
+     *   紧接着这里的 poolRefs 又把它当成"失效引用"删掉，
+     *   结果池球莫名消失或指向错误槽位。
+     *
+     * 删除顺序也很关键：
+     *   · 先删**索引大**的，再删索引小的 → 小索引不受影响
+     *   · 反过来的话，删完 i 后 j 的位置已经被末尾球占了，
+     *     再删 j-1 删掉的是**另一颗球**（这是个隐蔽的错删 bug）
+     */
+    /* ★ 用「标记删除 + 整体压缩」而不是连续调两次 _removeBlob。
+     *
+     * 为什么：_removeBlob 用"末尾球顶替"，连续删两次时第二次的索引
+     * 已经失效（末尾球可能就是 j 或 i 本身），在 i/j 位置组合下必然错删。
+     * 实测连续删的 3 种顺序都会导致池球指向错误槽位（"顶部球掉下来"）。
+     *
+     * mark+compact 是 O(n) 一次性完成，不存在索引漂移。
+     */
+    this.dead[i] = 1;
+    this.dead[j] = 1;
+    this._compactBlobs();
+
+    /* ★ 删完之后做一次**完整重建**：把每颗池球的属性从物理数组重新同步。
+     *
+     * 为什么不再依赖"增量修补"：_removeBlob 里改 slot / 删引用，
+     * 和 _doMerge 里的清理互相打架，试了三种顺序都有残留。
+     * 干脆在这里做终局对齐 —— 池球只信 slot 指向的那段数据。
+     */
+    for (var pr = this.pool.length - 1; pr >= 0; pr--) {
+      var pbr = this.pool[pr];
+      var slr = pbr.slot;
+      if (slr < 0 || slr >= this.n) {
+        this.pool.splice(pr, 1);
+        continue;
+      }
+      pbr.r = this.r[slr];
+      pbr.level = this.level[slr];
+      pbr.rb = this.rb[slr * K];
+    }
+
+    /* 生成新球 */
+    var idx = this.add(mx, my, mvx, mvy, newLevel);
+    if (idx < 0) return;
+
+    /* ★ 2026-12-04 修复：合并后把周围的球挤开
+     *
+     * 问题：新球的半径比参与合并的两只旧球都大，但生成位置就在两旧球的
+     *   质心处。如果周围本来就有别的球，新球会**直接把它们包进自己体内** ——
+     *   实测 44 次深重叠里有 41 次发生在「刚合并」的那一帧。
+     *
+     * 这正是用户反馈的"珠子进入对方体内、出不来、两个球打架旋转"的主因。
+     *
+     * 修法：合并完成后，对周围被压住的球施加一次**径向推出**，
+     *   让它们在新球变大之前先让出空间。推出量按重叠深度算，
+     *   最多推 merge_relief 个世界单位，避免瞬移感。
+     */
+    if (cfg.merge_relief > 0) {
+      var nr = this.r[idx];
+      for (var q = 0; q < this.n; q++) {
+        if (q === idx) continue;
+        var qdx = this.x[q] - this.x[idx];
+        var qdy = this.y[q] - this.y[idx];
+        var qd = Math.sqrt(qdx * qdx + qdy * qdy);
+        var need = nr + this.r[q];
+        if (qd >= need) continue;
+
+        /* 方向：若质心几乎重合则用确定性角度，避免随机 */
+        var ux2, uy2;
+        if (qd > 1e-9) { ux2 = qdx / qd; uy2 = qdy / qd; }
+        else {
+          var ag = (q * 2.399963) % (Math.PI * 2);
+          ux2 = Math.cos(ag); uy2 = Math.sin(ag);
+        }
+        var pushOut = (need - qd);
+        if (pushOut > cfg.merge_relief) pushOut = cfg.merge_relief;
+        this.shiftBlobLite(q, ux2 * pushOut, uy2 * pushOut);
+      }
+      this.refreshCenters();
+    }
+
+    /* ★ 启动闪烁：数值越高，闪烁越久。
+     *   值2 → 0.1s，值4 → 0.2s，值8 → 0.3s …
+     *
+     * 注意：newLevel 是**等级**（值 2 对应 level=1），
+     *   所以"值的序号" = newLevel（值2→1, 值4→2, 值8→3）。
+     *   公式：flash = flash_base + flash_step × (newLevel - 1)
+     */
+    this.flash[idx] = cfg.flash_base + cfg.flash_step * (newLevel - 1);
+    if (this.flash[idx] < 0) this.flash[idx] = 0;
+
+    /* ★ 如果合并发生在**顶部区域**，新球必须继续留在池里。
+     *
+     * 否则它就是一颗普通场上球 —— 从出发线掉下去，
+     * 玩家看到的就是"顶部球合成完直接落下"。
+     *
+     * 判定用合并点的 y：在出发线下方 pool_merge_band 以内算顶部。
+     */
+    if (my > cfg.bumper_y - cfg.pool_merge_band) {
+      var newBlob = {
+        slot: idx,
+        level: newLevel,
+        x: mx, y: my,
+        vx: mvx, vy: mvy,
+        r: this.r[idx],
+        rb: this.rb[idx * K],
+        entryX: mx,
+        entryT: 1.0,          /* 已经在位，不需要入场动画 */
+        isPool: true,
+        dead: false
+      };
+      this.pool.push(newBlob);
+    }
+
+    /* ★ 计分（2026-11-29 改版，用户要求「合成多少就加多少」）
+     *
+     * 旧公式：gain = (2^newLevel - 1) × 空中双倍 × 连锁加成
+     * 新公式：gain = 2^newLevel                          ← 就是合出来的那个值
+     *
+     * 实测差异很小（高值球本来 (2^n - 1) 就 ≈ 2^n），
+     * 主要变化是**去掉了空中双倍和连锁倍率**，分数变得直观可核对：
+     *   合出 256 → +256（以前最高能到 +867）
+     *
+     * 连锁计数仍然保留（chain / chainTimer），因为它还驱动 HUD 的连锁显示
+     * 和音效，只是不再参与分数计算。
+     */
+    this.chain++;
+    this.chainTimer = cfg.chain_window;
+
+    var gain = Math.pow(2, newLevel);      /* 合成的数值本身就是得分 */
+    this.score += gain;
+
+    if (newLevel > this.highest) this.highest = newLevel;
+
+    /* ★ 首次合并 → 启用顶部弹簧规则（本局一直生效） */
+    this.poolRuleArmed = true;
+
+    this.events.push({
+      type: "merge", x: mx, y: my, level: newLevel, gain: gain,
+      chain: this.chain, air: inAir
+    });
+  };
+
+  /* 删掉第 i 只球：把末尾球挪过来顶替 */
+  Game.prototype._removeBlob = function (i) {
+    var K = this.cfg.K;
+    var last = this.n - 1;
+    var needMove = (i !== last);
+
+    /* ---- 1) 先搬数据（末尾 → i）----
+     * 顺序很重要：必须**先**把末尾球的数据搬过来，
+     * 之后改池引用时 this.r[i] 才是"搬过来的那颗球"的值。
+     * 反过来做的话，池引用会拿到被删球的旧属性 → 属性错位。
+     */
+    if (needMove) {
+      var src = last * K, dst = i * K;
+      for (var k = 0; k < K; k++) {
+        this.px[dst + k] = this.px[src + k];
+        this.py[dst + k] = this.py[src + k];
+        this.pvx[dst + k] = this.pvx[src + k];
+        this.pvy[dst + k] = this.pvy[src + k];
+        this.rb[dst + k] = this.rb[src + k];
+      }
+      this.r[i] = this.r[last];
+      this.level[i] = this.level[last];
+      this.massInv[i] = this.massInv[last];
+      this.x[i] = this.x[last];
+      this.y[i] = this.y[last];
+    }
+
+    /* ---- 2) 再改池引用 ----
+     * ★ 这段必须在 if 外面：被删的正好是末尾球（i === last）时，
+     *   池里可能有引用指向它，也必须清掉。
+     *
+     * 这是"底部合并把顶部球震下来"的根因：
+     *   旧代码把清理放在 if (i !== last) 里面，i === last 时整段跳过，
+     *   池引用就留在一个已不存在的槽位上 → 池球"变成"别的球、
+     *   位置瞬间跳到场地底部。
+     */
+    for (var p = this.pool.length - 1; p >= 0; p--) {
+      var pb = this.pool[p];
+      if (pb.slot === i) {
+        /* 池球所在的槽位被删了 */
+        if (needMove) {
+          /* 槽位 i 现在装的是末尾那颗球 → 池球跟着搬过去 */
+          pb.slot = i;
+          pb.r = this.r[i];
+          pb.level = this.level[i];
+          pb.rb = this.rb[i * K];
+        } else {
+          /* i === last，这颗池球真的没了 → 移除引用 */
+          this.pool.splice(p, 1);
+        }
+      } else if (needMove && pb.slot === last) {
+        /* 池球在末尾 → 数据搬到 i */
+        pb.slot = i;
+        pb.r = this.r[i];
+        pb.level = this.level[i];
+        pb.rb = this.rb[i * K];
+      }
+    }
+
+    this.n--;
+  };
+
+  /* 压缩：把所有 dead 标记的球移除，保留顺序，重建池引用 */
+  Game.prototype._compactBlobs = function () {
+    var K = this.cfg.K;
+    var n = this.n;
+    var write = 0;
+    var remap = new Int32Array(n);
+    for (var q = 0; q < n; q++) remap[q] = -1;
+
+    for (var read = 0; read < n; read++) {
+      if (this.dead[read]) continue;
+      remap[read] = write;
+      if (read !== write) {
+        var src = read * K, dst = write * K;
+        for (var k = 0; k < K; k++) {
+          this.px[dst + k] = this.px[src + k];
+          this.py[dst + k] = this.py[src + k];
+          this.pvx[dst + k] = this.pvx[src + k];
+          this.pvy[dst + k] = this.pvy[src + k];
+          this.rb[dst + k] = this.rb[src + k];
+        }
+        this.r[write] = this.r[read];
+        this.level[write] = this.level[read];
+        this.flash[write] = this.flash[read];
+        this.massInv[write] = this.massInv[read];
+        this.x[write] = this.x[read];
+        this.y[write] = this.y[read];
+      }
+      write++;
+    }
+
+    /* 重建池引用：dead 的直接删，其余按 remap 平移 */
+    for (var p = this.pool.length - 1; p >= 0; p--) {
+      var pb = this.pool[p];
+      var oldSlot = pb.slot;
+      if (oldSlot < 0 || oldSlot >= n || remap[oldSlot] < 0) {
+        this.pool.splice(p, 1);        /* 这颗池球被合并消耗了 */
+        continue;
+      }
+      var ns = remap[oldSlot];
+      pb.slot = ns;
+      pb.r = this.r[ns];
+      pb.level = this.level[ns];
+      pb.rb = this.rb[ns * K];
+    }
+
+    /* 清 dead 标记 */
+    for (var d = 0; d < n; d++) this.dead[d] = 0;
+    this.n = write;
+  };
+
+  /* 连锁计时 */
+  Game.prototype.tickChain = function (dt) {
+    if (this.chainTimer > 0) {
+      this.chainTimer -= dt;
+      if (this.chainTimer <= 0) { this.chain = 0; this.chainTimer = 0; }
+    }
+  };
+
+  /* 危险线：堆高超过 bumper_y 持续一段时间判负 */
+  /* 危险线判定：只有**场上球**堆过线才算危险。
+   *
+   * ★ 必须排除顶部球（池球）。
+   *   旧代码先把所有球的最高点算进 top，然后又"把池球也算进去"，
+   *   而池球本来就挂在出发线上方 → top 永远超线 → 死线形同虚设，
+   *   往上抛的球反而不会触发判负。
+   *
+   * 现在：只统计非池球（场上球）的顶点。
+   */
+  Game.prototype.checkOverflow = function (dt) {
+    var cfg = this.cfg, K = cfg.K;
+
+    /* 标记哪些 slot 是池球 */
+    var isPool = this._overflowMask ||
+                 (this._overflowMask = new Uint8Array(this.px.length / K | 0 || 1));
+    if (isPool.length < this.n) {
+      isPool = this._overflowMask = new Uint8Array(this.n + 8);
+    } else {
+      isPool.fill(0);
+    }
+    for (var p = 0; p < this.pool.length; p++) {
+      var ps = this.pool[p].slot;
+      if (ps >= 0 && ps < isPool.length) isPool[ps] = 1;
+    }
+
+    /* ★ 只统计「已经落定」的球 —— 飞行中的球不算。
+     *
+     * 需求：往上抛的球飞越死线时不应判负。
+     *
+     * 判据（2026-11-29 修订）：
+     *   1. 整球平均 vy > danger_vy_up → 明显在上抛，跳过
+     *   2. 质心比上一帧升高 **且升高幅度超过阈值** → 还在爬升，跳过
+     *
+     * ★ 为什么第 2 条要加"幅度"限制：
+     *   原实现是 `cy > prev + 1e-6`，只要升高 0.000001 就算爬升。
+     *   而球堆在窄容器里被持续挤压时，质心每帧都有微小正向抖动，
+     *   于是**每一帧都被判定成"还在爬升"，overTimer 永远归零，
+     *   球明明已经堆到危险线之上却永远不判负**。
+     *
+     *   实测（容器 H=16、球堆到 y=15.7、危险线 13.63）：
+     *   overTimer 连续 20 秒一直是 0.00，游戏杀不死。
+     *
+     *   加一个"明显上升"的门槛后，缓慢挤压不再被误判成爬升。
+     */
+    if (!this._dangerPrevY) this._dangerPrevY = new Float64Array(this.x.length);
+
+    var riseThresh = cfg.danger_rise_thresh;   /* 世界单位/帧 */
+    var top = 0;
+    var anyCounted = false;
+    for (var i2 = 0; i2 < this.n; i2++) {
+      if (isPool[i2]) continue;
+
+      var cy = this.y[i2];
+      var vyAvg = this.vyOf(i2);
+      var dyUp = cy - this._dangerPrevY[i2];
+      var rising = (dyUp > riseThresh);
+      this._dangerPrevY[i2] = cy;
+
+      /* 整球在明显上抛 / 明显爬升 → 整只跳过 */
+      if (vyAvg > cfg.danger_vy_up || rising) continue;
+
+      /* ★ 2026-11-29：改成**逐珠**统计，而不是整球平均。
+       *
+       * 原实现用整球平均速度判断"停稳"，但球在翻滚时
+       * 各珠子的速度方向互相抵消，平均速度接近 0 ——
+       * 于是一只正在空中翻滚下落的球会被判成"停稳"，
+       * 它的最高珠被计入 top，把 overTimer 不断推高又清零，
+       * 反而让真正堆实的球永远攒不满 2 秒。
+       *
+       * 现在只统计**本身也基本静止**的珠子。
+       * 判据：珠速 < danger_bead_vmax（默认 0.8，远小于任何下落/翻滚速度）。
+       */
+      var base = i2 * K;
+      var vmax2 = cfg.danger_bead_vmax;
+      vmax2 = vmax2 * vmax2;
+      for (var k = 0; k < K; k++) {
+        var t = base + k;
+        var bvx = this.pvx[t], bvy = this.pvy[t];
+        if (bvx * bvx + bvy * bvy > vmax2) continue;   /* 这颗珠子还在动 */
+
+        /* ★ 2026-12-04：必须**真的接触到死亡线**才计入
+         *
+         * 用户要求：「顶部的球没有接触过死亡线的时候不触发死亡机制」。
+         *
+         * 旧实现是 top > danger_y —— 只要珠子**高于**危险线就算过线。
+         * 但危险线是一条横线，球堆从下方顶上来时，
+         * 珠子的球顶可能已经在线之上、却没有真正"压到"这条线。
+         *
+         * 现在改成：只有珠子的**下沿**跨过危险线（即珠子本体与线相交/压住）
+         * 才算接触。判据：珠心 y 在 [danger_y - rb, danger_y + rb] 之间
+         * 或者珠子已经越过线（y < danger_y 但球顶 > danger_y）。
+         *
+         * 更直观的等价写法：珠子的「下沿」<= 危险线 <= 珠子的「上沿」
+         *   py - rb <= danger_y <= py + rb
+         * 或者整颗珠子上穿过了线（球堆很高时）：py + rb > danger_y
+         * 并且它下面确实有球垫着（不是飞过去的）。
+         *
+         * 这里取「珠子占据的竖直区间与危险线相交」，即：
+         *   py[t] + rb[t] >= danger_y   且   py[t] - rb[t] <= danger_y + band
+         * band 给一点余量，避免堆得很高时反而判不出来。
+         */
+        var rbT = this.rb[t];
+        var beadTop = this.py[t] + rbT;
+        var beadBot = this.py[t] - rbT;
+        var contactBand = cfg.danger_contact_band;
+        /* 线落在珠子竖直范围内，或珠子整体已明显越过线（堆得很高） */
+        var touched = (beadBot <= cfg.danger_y + contactBand &&
+                       beadTop >= cfg.danger_y - contactBand);
+        if (!touched) continue;
+
+        if (this.py[t] > top) top = this.py[t];
+        anyCounted = true;
+      }
+    }
+
+    var over = anyCounted && top > cfg.danger_y;
+    if (over) {
+      this.overTimer += dt;
+      if (this.overTimer > 2.0) this.gameOver = true;
+    } else {
+      this.overTimer = Math.max(0, this.overTimer - dt * 1.6);
+    }
+  };
+
+  /* 墙（含底部两个切角） */
+  Game.prototype.solveWalls = function () {
+    var cfg = this.cfg, K = cfg.K;
+    var W = cfg.W, H = cfg.H, cut = cfg.corner_cut;
+    var s2 = 0.70710678;
+
+    for (var i = 0; i < this.n; i++) {
+      var base = i * K, rb = this.rb[base];
+      for (var k = 0; k < K; k++) {
+        var t = base + k;
+        /* ★ 2026-12-04：墙面接触要打"碰撞"标记。
+         * 用于 integrate() 判断「这一子步是否该施加阻尼」——
+         * 没有碰撞时不应该减速（用户需求：自由飞行段保持速度）。 */
+        if (this.px[t] < rb) { this.px[t] = rb; if (this._hit) this._hit[i] = 1; }
+        else if (this.px[t] > W - rb) { this.px[t] = W - rb; if (this._hit) this._hit[i] = 1; }
+        if (this.py[t] < rb) { this.py[t] = rb; if (this._hit) this._hit[i] = 1; }
+        else if (this.py[t] > H - rb) { this.py[t] = H - rb; if (this._hit) this._hit[i] = 1; }
+
+        /* 底部切角：x + y >= cut, (W-x) + y >= cut */
+        if (cut > 0) {
+          var dL = (this.px[t] + this.py[t] - cut) * s2;
+          if (dL < rb) {
+            var pL = rb - dL;
+            this.px[t] += pL * s2;
+            this.py[t] += pL * s2;
+            if (this._hit) this._hit[i] = 1;
+          }
+          var dR = ((W - this.px[t]) + this.py[t] - cut) * s2;
+          if (dR < rb) {
+            var pR = rb - dR;
+            this.px[t] -= pR * s2;
+            this.py[t] += pR * s2;
+            if (this._hit) this._hit[i] = 1;
+          }
+        }
+      }
+    }
+  };
+
+  /* 积分：重力 + 阻尼 + 预测位置 */
+  Game.prototype.integrate = function (dt) {
+    var cfg = this.cfg, K = cfg.K;
+
+    /* ★ 2026-12-04（第二轮）：引入「终端速度」
+     *
+     * 用户反馈：球在重力加持下越落越快（实测触底 vy=-12.1），
+     * 要求「加一个阻尼，刚好抵消重力带来的加速」。
+     *
+     * 数学上，要让速度收敛到某个终端速度 vt，需要与速度成正比的阻尼：
+     *   稳态： g = k · vt   →   k = g / vt
+     *   衰减因子： 1 - k·dt
+     *
+     * 所以这里不再直接用 lin_damp，而是由 terminal_speed 反算出 k。
+     *   terminal_speed = 0 → 不设终端速度（退回旧的纯线性阻尼）
+     *
+     * 注意：这个阻尼对**所有方向**的速度生效（横向也一样），
+     * 否则斜着飞的球只有竖直分量受限。想要"横向不衰减"的旧行为，
+     * 把 terminal_speed 设 0 再用 lin_damp_free=0。
+     */
+    var vt = cfg.terminal_speed;
+    var kFree, kHit;
+    if (vt > 1e-6) {
+      kFree = cfg.gravity / vt;                 /* 自由段：刚好抵消重力 */
+    } else {
+      kFree = cfg.lin_damp_free;
+    }
+    /* 有碰撞时的阻尼：取两者较大者，保证停得更快 */
+    kHit = Math.max(cfg.lin_damp, kFree);
+
+    var dampOnHit = 1.0 - kHit * dt;
+    var dampFree = 1.0 - kFree * dt;
+    if (dampOnHit < 0) dampOnHit = 0;
+    if (dampFree < 0) dampFree = 0;
+    var g = cfg.gravity * dt;
+
+    /* ★ 2026-12-04：阻尼只在「有碰撞」时施加
+     *
+     * 用户反馈：投出去的球速度会随下落高度递减，希望没碰到任何东西之前
+     * 速度不衰减（只受重力）。
+     *
+     * 原因：旧实现每帧无条件乘 (1 - lin_damp*dt)，lin_damp=1.5 时
+     * 1 秒衰减到 e^-1.5 ≈ 22%，所以同样的初速，飞得越高落下来越慢。
+     *
+     * 现在：_hit[i] 标记「上一子步该球是否发生过碰撞」（球-球、球-墙、球-地）。
+     *   · 有碰撞 → 用 lin_damp（保留停稳手感）
+     *   · 无碰撞 → 用 lin_damp_free（默认 0 = 完全自由飞行）
+     *
+     * 注意 _hit 在每子步开始清零，solveWalls / contactPair / solveDiskRepel
+     * 撞到就置 1。
+     */
+    for (var i = 0; i < this.n; i++) {
+      var base = i * K;
+      /* ★ 顶部球在悬挂状态下**不施加重力**。
+       *
+       * 为什么：悬挂 = 支撑力恰好抵消重力 = 静力平衡。
+       * 如果照常加一个重力、再用位置约束拉回去，
+       * 速度和位置会互相打架 —— 速度一直累积（实测 vy 到 -15.5），
+       * 表现为顶部球疯狂抖动、珠子乱转（角速度 13）。
+       *
+       * 现在：池球只受水平弹簧力，竖直方向由悬挂位置直接决定。
+       * 球的形变（被自重压扁）仍然存在 —— 因为珠子的相对位置自由，
+       * 只是整球的竖直位移被锁住。
+       */
+      var damp = (this._hit && this._hit[i]) ? dampOnHit : dampFree;
+      for (var k = 0; k < K; k++) {
+        var t = base + k;
+        this.pvx[t] *= damp;
+        this.pvy[t] = (this.pvy[t] - g) * damp;
+
+        /* 限速 */
+        var sp2 = this.pvx[t] * this.pvx[t] + this.pvy[t] * this.pvy[t];
+        var cap = cfg.max_speed;
+        if (sp2 > cap * cap) {
+          var sc = cap / Math.sqrt(sp2);
+          this.pvx[t] *= sc;
+          this.pvy[t] *= sc;
+        }
+
+        this.px[t] += this.pvx[t] * dt;
+        this.py[t] += this.pvy[t] * dt;
+
+        /* 记录「积分后、约束前」的位置：约束修正量 = 最终位置 - 这里 */
+        this._pxInt[t] = this.px[t];
+        this._pyInt[t] = this.py[t];
+      }
+    }
+  };
+
+  /* 位置修正写回速度。
+   *
+   * ★ 关键：必须用「替换」而不是「累加」。
+   *
+   * 踩过的坑：写成 `v += (x - x0)/dt` 会让速度**每帧翻倍** ——
+   *   因为 (x - x0) 里已经包含了 v*dt 的积分量，
+   *   再除以 dt 加回 v 上就是 v + v = 2v。
+   *   实测：0.028 → 0.057 → 0.170 → 0.396 → 0.849（指数增长）。
+   *
+   * 正确做法（Verlet 式）：位置修正后，速度由「本子步的净位移」重新得出，
+   *   但**保留原有的积分速度**作为基底 —— 即只把「约束造成的额外位移」
+   *   转成速度增量，且该增量只算一次。
+   *
+   * 这里用最稳的写法：先算出纯约束位移 Δc = x - x_int（x_int 是积分后的位置），
+   * 再 v += Δc/dt。x_int 在积分时记录，和 x0 区分开。
+   */
+  Game.prototype.syncVelocity = function (dt) {
+    var cfg = this.cfg, K = cfg.K;
+    var invdt = 1.0 / dt;
+    var share = cfg.contact_vel_share;
+
+    for (var i = 0; i < this.n; i++) {
+      var base = i * K;
+      for (var k = 0; k < K; k++) {
+        var t = base + k;
+        /* Δc = 约束修正量 = 最终位置 - 积分后的位置 */
+        var dx = this.px[t] - this._pxInt[t];
+        var dy = this.py[t] - this._pyInt[t];
+
+        /* ★ 碰撞造成的位移只按比例写回速度。
+           全量写回 = 把"分离"变成持续推力，球会浮在空中。 */
+        if (this._cDx) {
+          dx -= this._cDx[t] * (1 - share);
+          dy -= this._cDy[t] * (1 - share);
+        }
+
+        /* ★★ 2026-12-04 关键修复：剔除「边界约束」造成的速度
+         *
+         * 落地瞬间 solveWalls 会把穿进地面的珠子往上抬（py = rb），
+         * 这个"上抬量"在这里被除以 dt 变成**向上速度**。
+         * 实测：球落地第 0 帧 vy 从 -6 直接变成 **+11.03**，
+         * 于是球被弹到 y=6.6 又落下，再弹……永远停不下来。
+         *
+         * 之前有全程阻尼时，这个弹射被 lin_damp=1.5 压住了；
+         * 改成「无碰撞不减速」后暴露出来，10 秒漂移 4.62。
+         *
+         * 修法：如果这颗珠子**正贴着墙/地/切角**，就把边界方向上的
+         * 速度增量丢掉（只保留切向）。这样球落地会正常停住，
+         * 而不是被地面弹飞。
+         */
+        var W2 = cfg.W, H2 = cfg.H, cut2 = cfg.corner_cut;
+        var rbT = this.rb[t];
+        var atLeft = this.px[t] <= rbT + 1e-6;
+        var atRight = this.px[t] >= W2 - rbT - 1e-6;
+        var atBottom = this.py[t] <= rbT + 1e-6;
+        var atTop = this.py[t] >= H2 - rbT - 1e-6;
+        var atCorner = false;
+        if (cut2 > 0) {
+          var s2c = 0.70710678;
+          if ((this.px[t] + this.py[t] - cut2) * s2c <= rbT + 1e-6) atCorner = true;
+          if (((W2 - this.px[t]) + this.py[t] - cut2) * s2c <= rbT + 1e-6) atCorner = true;
+        }
+
+        /* ★★ 关键：贴住边界时，边界法向的速度直接**清零**（静力平衡），
+         * 而不是"丢弃修正量"。
+         *
+         * 第一版写的是 dy = 0（丢掉修正），结果更糟：
+         *   珠子贴地却继承着 integrate 每帧叠加的 -g，
+         *   但修正又被丢掉，速度无处释放 →
+         *   实测底部 5 颗珠子 pvy 累积到 -40（撞 max_speed），
+         *   vy 永远收敛不了，10 秒漂移 4.62。
+         *
+         * 正确做法（和顶部池球悬挂同一个道理）：
+         *   贴地 = 支撑力抵消重力 = 竖直速度必须为 0。
+         */
+        /* ★★ 关键：贴住边界时，边界法向的速度**无条件清零**。
+         *
+         * 走过的弯路（都实测过）：
+         *   ① dy = 0（只丢修正量）
+         *      → 珠子继承 integrate 叠加的 -g，修正又被丢掉，
+         *        速度无处释放，底部 5 颗珠子 pvy 累积到 -40（撞 max_speed），
+         *        永远收敛不了，10 秒漂移 4.62。
+         *   ② if (pvy > 0) pvy = 0（只清向上）
+         *      → 贴地珠子的 pvy 是**向下**的 -8.96，没被清掉，
+         *        integrate 每帧再减 0.05，照样累积。
+         *
+         * 正确做法：贴地 = 支撑力完全抵消重力 = 竖直速度归零。
+         *   和顶部池球悬挂（pinPoolToBar 里把 vy 清零）是同一个道理。
+         */
+        if (atBottom || atCorner) {
+          this.pvy[t] = 0;
+          dy = 0;
+          /* ★ 地面摩擦：除了清竖直速度，横向也要衰减。
+           *
+           * 只清竖直的话，球会在底部**横向滑来滑去**（实测 20 秒滑 1.5+）。
+           * 因为珠子与地面的接触点不均匀，会持续产生横向推力。
+           * 加一个摩擦系数（每子步乘 friction），球就会很快停住。
+           * 注意摩擦力只在贴地时生效，空中横向速度完全不受影响。 */
+          this.pvx[t] *= cfg.ground_friction;
+        }
+        if (atTop) {
+          this.pvy[t] = 0;
+          dy = 0;
+        }
+        if (atLeft || atRight) {
+          this.pvx[t] = 0;
+          dx = 0;
+        }
+
+        this.pvx[t] += dx * invdt;
+        this.pvy[t] += dy * invdt;
+
+        /* 速度死区：避免求解器噪声永远抖 */
+        var s3 = this.pvx[t] * this.pvx[t] + this.pvy[t] * this.pvy[t];
+        var dz = cfg.vel_dead;
+        if (s3 < dz * dz) {
+          this.pvx[t] = 0;
+          this.pvy[t] = 0;
+        }
+      }
+    }
+  };
+
+  /* 每帧主循环 */
+  Game.prototype.step = function (dtFrame) {
+    var cfg = this.cfg, K = cfg.K, nSub = cfg.substep;
+    var dt = dtFrame / nSub;
+
+    /* 顶部球：先同步质心，再让弹簧力作用 */
+    this.refreshCenters();
+    this.syncPool();
+    this.rebindSprings();
+
+    /* 记录子步前的参考位置 */
+    if (!this._px0 || this._px0.length < this.px.length) {
+      this._px0 = new Float64Array(this.px.length);
+      this._pxInt = new Float64Array(this.px.length);
+      this._pyInt = new Float64Array(this.py.length);
+      this._cDx = new Float64Array(this.px.length);
+      this._cDy = new Float64Array(this.py.length);
+      /* ★ 2026-12-04：碰撞标记（每子步清零）。
+       * 1 = 这只球本子步撞到过东西（球/墙/地）
+       * 用于 integrate() 决定是否施加阻尼。 */
+      this._hit = new Uint8Array(this.cfg.max_blobs);
+    }
+    var nb = this.n * K;
+
+    /* 弹簧力（每帧一次，作用在球心） */
+    this.applySpringForces(dtFrame);
+
+    for (var s = 0; s < nSub; s++) {
+      /* 1) 记录本子步的起点
+       *   同时清掉本子步的碰撞标记（_hit 表示"上一子步是否撞过"，
+       *   由上一个子步末尾写入，这里先清空给本子步用）。 */
+      for (var t = 0; t < nb; t++) {
+        this._px0[t] = this.px[t];
+        this._cDx[t] = 0;
+        this._cDy[t] = 0;
+      }
+      if (this._hit) {
+        for (var hh = 0; hh < this.n; hh++) this._hit[hh] = 0;
+      }
+
+      /* 2) 气压（速度层施力） */
+      this.applyPressure(dt);
+
+      /* 3) 重力 + 阻尼 + 预测 */
+      this.integrate(dt);
+
+      /* 4) 约束迭代 */
+      for (var it = 0; it < cfg.iters; it++) {
+        this.solveTension();
+        this.buildGrid();
+        this.solveContacts();
+        this.solveWalls();
+      }
+
+      /* 5) 位置修正 → 速度 */
+      this.syncVelocity(dt);
+
+      /* 6) ★ 顶部球悬挂 + 池内碰撞，必须在 syncVelocity **之后**。
+       *
+       * 踩过的坑：放在子步循环之前时，pin 造成的位移会进入
+       * (p - pxInt) 被 syncVelocity 转成速度 → 正反馈。
+       * 实测珠子速度 31、角速度 10，"疯狂旋转"就是这个。
+       *
+       * 放在之后：pin 只改位置，不参与本子步的速度反推。 */
+      if (!this._noPool) {
+        this.pinPoolToBar(dt);
+        for (var pit = 0; pit < 4; pit++) {
+          this.solvePoolCollisions();
+        }
+        this.spreadPool(dt);
+      }
+    }
+
+    this.refreshCenters();
+    this.syncPool();
+
+
+    /* 合并判定（每帧一次，带连锁） */
+    this.tryMerge();
+
+
+  /* 连锁计时 */
+    /* 闪烁计时递减（每帧一次，在物理之后） */
+    for (var fi = 0; fi < this.n; fi++) {
+      if (this.flash[fi] > 0) {
+        this.flash[fi] -= dtFrame;
+        if (this.flash[fi] < 0) this.flash[fi] = 0;
+      }
+    }
+
+    this.tickChain(dtFrame);
+
+    /* 计量器 + 补球判定（每帧一次） */
+    this.stepPoolSprings(dtFrame);
+
+    /* 危险线 */
+    this.checkOverflow(dtFrame);
+
+    this.t += dtFrame;
+  };
+
+  /* ================================================================ 导出 */
+  return {
+    Config: Config,
+    Game: Game,
+    levelRadius: levelRadius,
+    levelScore: levelScore,
+    levelColor: levelColor,
+    PALETTE: PALETTE
+  };
+}));
+
+</script>
+<script>
+/* ================================================================
+ * sob 渲染层
+ *
+ * 只负责画，不改物理状态。从 game 对象读：
+ *   px/py（珠子坐标）、n（球数）、level、pool（顶部球）、
+ *   springs（弹簧计量器）、score/highest/chain
+ *
+ * 画布坐标系：物理用「y 轴向上、原点左下」，
+ * 这里统一转换到 canvas 的「y 轴向下、原点左上」。
+ * ================================================================ */
+(function (root, factory) {
+  if (typeof module === "object" && module.exports) module.exports = factory();
+  else root.SOBRender = factory();
+}(typeof self !== "undefined" ? self : this, function () {
+  "use strict";
+
+  /* 主题 */
+  /* 背景白色主题。深色元素（文字/框线/危险线）相应加深，
+   * 保证在白色背景上有足够对比度。 */
+  var THEME = {
+    bg: "#ffffff",
+    field: "#ffffff",
+    frame: "#b4b4c2",
+    frameLight: "#a8a8b4",
+    text: "#2a2830",
+    dim: "#7c7c88",
+    accent: "#a8862e",
+    danger: "#d24646",
+    number: "#ffffff",   /* 球内数字：白色 */
+    bumper: "#b4b4c2",
+    bumperLight: "#9a94a6"
+  };
+
+  /* UI 缩放系数
+   *
+   * ★ 手机适配的核心：画布的逻辑空间现在就是 **CSS 像素**
+   *   （见 play.html 的 resize：ctx.setTransform(dpr,…) 把 dpr 吸收掉了）。
+   *   所以下面所有字号、线宽、间距写多少 CSS px 就是多少 CSS px。
+   *
+   *   但桌面屏比手机大得多，如果字号写死就会一边太小一边太大，
+   *   所以用一个以「短边 620」为基准的系数：
+   *     手机（375~430 宽）→ 1.0（字号就是设计值）
+   *     1080p 桌面        → 1.6（放大，但不至于占满屏）
+   */
+  function uiScale(w, h) {
+    var s = Math.min(w, h) / 620;
+    if (s < 1) s = 1;
+    if (s > 1.6) s = 1.6;
+    return s;
+  }
+
+  /* 世界坐标 → 画布坐标
+   *
+   * canvas.width/height 是 CSS 像素（逻辑空间），不用管 dpr。
+   * pad 可以是数字（四边相同），也可以是 {top,right,bottom,left}；
+   * 顶部/底部留白用来放 HUD 和提示文字。
+   */
+  function makeView(cfg, canvas, pad) {
+    var v = {};
+    var p = (pad === undefined || pad === null) ? 12 : pad;
+    if (typeof p === "number") p = { top: p, right: p, bottom: p, left: p };
+    v.pad = p;
+
+    v.ui = uiScale(canvas.width, canvas.height);
+
+    var availW = canvas.width - p.left - p.right;
+    var availH = canvas.height - p.top - p.bottom;
+
+    /* 保持长宽比 */
+    v.scale = Math.min(availW / cfg.W, availH / cfg.H);
+    if (!(v.scale > 0)) v.scale = 1;
+
+    v.ox = p.left + (availW - cfg.W * v.scale) * 0.5;
+    v.oy = p.top + (availH - cfg.H * v.scale) * 0.5;
+    v.canvas = canvas;
+    v.cfg = cfg;
+    return v;
+  }
+
+  /* 世界 (x,y) → 屏幕 (sx,sy)；y 轴翻转 */
+  function toScreen(v, x, y) {
+    return [v.ox + x * v.scale, v.oy + (v.cfg.H - y) * v.scale];
+  }
+
+  /* ---------------------------------------------------------------- 场馆 */
+  function drawField(ctx, v) {
+    var cfg = v.cfg, cut = cfg.corner_cut;
+    var W = cfg.W, H = cfg.H;
+
+    /* 外框 */
+    ctx.fillStyle = THEME.bg;
+    ctx.fillRect(0, 0, v.canvas.width, v.canvas.height);
+
+    /* 八边形场地（底部两角切掉） */
+    var pts = [
+      toScreen(v, 0, H),
+      toScreen(v, W, H),
+      toScreen(v, W, cut),
+      toScreen(v, W - cut, 0),
+      toScreen(v, cut, 0),
+      toScreen(v, 0, cut)
+    ];
+    ctx.beginPath();
+    ctx.moveTo(pts[0][0], pts[0][1]);
+    for (var i = 1; i < pts.length; i++) ctx.lineTo(pts[i][0], pts[i][1]);
+    ctx.closePath();
+    ctx.fillStyle = THEME.field;
+    ctx.fill();
+    ctx.strokeStyle = THEME.frame;
+    ctx.lineWidth = 2 * v.ui;
+    ctx.stroke();
+  }
+
+  /* ---------------------------------------------------------------- 危险虚线 */
+  /* 死亡线用虚线画（虚线 = 不可穿越的警戒线，视觉上比实心横杆更"轻"） */
+  function drawBumpers(ctx, v) {
+    var cfg = v.cfg;
+    var by = cfg.danger_y;
+    var sy = toScreen(v, 0, by)[1];
+
+    var x0 = v.ox;
+    var x1 = v.ox + cfg.W * v.scale;
+
+    ctx.save();
+    ctx.strokeStyle = THEME.bumperLight;
+    ctx.lineWidth = Math.max(1.5, 0.03 * v.scale);
+    ctx.setLineDash([Math.max(6, 0.12 * v.scale), Math.max(5, 0.09 * v.scale)]);
+
+    ctx.beginPath();
+    ctx.moveTo(x0, sy);
+    ctx.lineTo(x1, sy);
+    ctx.stroke();
+
+    ctx.restore();
+  }
+
+  /* ---------------------------------------------------------------- 球轮廓 */
+  /* 珠子坐标 → 平滑闭合曲线（Chaikin 角切割两轮） */
+  function chaikin(pts, closed) {
+    var n = pts.length;
+    if (n < 3) return pts;
+    var out = [];
+    for (var i = 0; i < n; i++) {
+      var a = pts[i];
+      var b = pts[(i + 1) % n];
+      if (!closed && i === n - 1) break;
+      out.push([a[0] * 0.75 + b[0] * 0.25, a[1] * 0.75 + b[1] * 0.25]);
+      out.push([a[0] * 0.25 + b[0] * 0.75, a[1] * 0.25 + b[1] * 0.75]);
+    }
+    return out;
+  }
+
+  /* 取一只球的轮廓（珠子外扩 rb，和物理判定一致） */
+  function blobOutline(game, v, slot) {
+    var K = v.cfg.K;
+    var base = slot * K;
+    /* 质心 */
+    var cx = 0, cy = 0;
+    for (var k = 0; k < K; k++) { cx += game.px[base + k]; cy += game.py[base + k]; }
+    cx /= K; cy /= K;
+
+    /* ★ 轮廓内缩 0.5px：让相邻球之间留出可见缝隙。
+     *
+     * 物理上两球贴合时珠心距恰好 = 2·rb，而渲染轮廓也向外扩 rb，
+     * 两个色块的边界完全重合（距离 0），没有抗锯齿间隙，
+     * 同色/近色的球贴在一起看起来就是一整块。
+     *
+     * 沿「质心 → 该点」方向收回 1.4px。
+     */
+    var shrinkPx = 1.4;
+    var scx = v.ox + cx * v.scale;
+    var scy = v.oy + (v.cfg.H - cy) * v.scale;
+
+    /* ★ 按「相对质心的角度」排序珠子，再连多边形 —— 保证不自交。
+     *
+     * 为什么需要这一步：
+     *   位置修正（位置级求解器）在大重叠时会把珠子**推着互相穿过**，
+     *   导致珠子环折叠成香蕉形，质心跑到环外。
+     *   实测 90 秒内 2.67% 的球会出现这种情况，此时按索引顺序连接
+     *   就会得到自交多边形，Canvas 的 fill 用非零环绕规则填充会挖出空洞。
+     *
+     *   按角度排序后连出的永远是**星形简单多边形**（以质心为中心），
+     *   数学上不可能自交。代价是丢失凹陷（软体本来就接近凸形，
+     *   归一化后半径标准差只有 0.079，影响很小）。
+     *
+     * 【另外】物理层同时把自碰撞窗口从 5 放宽到 8（= K/2，覆盖所有
+     *   可能的珠子对），从源头把折叠率从 2.67% 降到 0.59%。
+     *   这里是最后一道保险。
+     */
+    var order = [];
+    for (var k0 = 0; k0 < K; k0++) {
+      var dxo = game.px[base + k0] - cx, dyo = game.py[base + k0] - cy;
+      order.push({ k: k0, a: Math.atan2(dyo, dxo) });
+    }
+    order.sort(function (p, q) { return p.a - q.a; });
+
+    var pts = [];
+    for (var k2 = 0; k2 < K; k2++) {
+      var t = base + order[k2].k;
+      var dx = game.px[t] - cx, dy = game.py[t] - cy;
+      var d = Math.sqrt(dx * dx + dy * dy);
+      var rb = game.rb[t];
+      var ex = d > 1e-9 ? game.px[t] + dx / d * rb : game.px[t];
+      var ey = d > 1e-9 ? game.py[t] + dy / d * rb : game.py[t];
+      var sp = toScreen(v, ex, ey);
+      var sdx = sp[0] - scx, sdy = sp[1] - scy;
+      var sl = Math.sqrt(sdx * sdx + sdy * sdy);
+      if (sl > shrinkPx) {
+        sp[0] -= sdx / sl * shrinkPx;
+        sp[1] -= sdy / sl * shrinkPx;
+      }
+      pts.push(sp);
+    }
+    return pts;
+  }
+
+  function drawBlob(ctx, v, game, slot, alpha) {
+    var pts = blobOutline(game, v, slot);
+    if (pts.length < 3) return;
+
+    var smooth = chaikin(chaikin(pts, true), true);
+
+    /* ★ 合成闪烁：flash>0 时按剩余时间算进度 k */
+    var col;
+    var fl = game.flash ? game.flash[slot] : 0;
+    if (fl > 0) {
+      var lvl = game.level[slot];
+      var total = (v.cfg.flash_base || 0.1) +
+                  (v.cfg.flash_step || 0.1) * (lvl - 1);
+      var k = total > 1e-6 ? (1 - fl / total) : 1;
+      col = flashColorOf(v, lvl, k);
+    } else {
+      col = levelColorOf(v, game.level[slot]);
+    }
+
+    ctx.save();
+    if (alpha !== undefined && alpha < 1) ctx.globalAlpha = alpha;
+
+    ctx.beginPath();
+    ctx.moveTo(smooth[0][0], smooth[0][1]);
+    for (var i = 1; i < smooth.length; i++) ctx.lineTo(smooth[i][0], smooth[i][1]);
+    ctx.closePath();
+    ctx.fillStyle = "rgb(" + col[0] + "," + col[1] + "," + col[2] + ")";
+    ctx.fill();
+
+    /* 数字 */
+    var cx = 0, cy = 0;
+    for (var j = 0; j < pts.length; j++) { cx += pts[j][0]; cy += pts[j][1]; }
+    cx /= pts.length; cy /= pts.length;
+
+    var value = Math.pow(2, game.level[slot]);
+    var text = String(value);
+    var r = game.r[slot] * v.scale;
+
+    /* ★ 字体自适应：位数越多越小，保证不撑破球体。
+     *
+     * 不再限制等级后，值可能到 1073741824（10 位数）。
+     * 按"球宽 / 字符数"估算可用字号：
+     *   每字符宽度 ≈ 0.62 × 字号，可用宽度 ≈ 1.7 × r
+     *
+     * ★ 手机适配：下限从写死的 6 改成「随 ui 缩放」。
+     *   实测手机上值2（等级1，半径 13 px）会被下限卡住，
+     *   6 px 在手机上根本认不出，11 px 刚好能看清个位数。
+     *   （等级越高球越大，字号反而越大，所以最小的就是等级 0/1。）
+     */
+    var minFs = 11 * v.ui;
+    var fs = Math.max(minFs, Math.min(r * 0.9, r * 1.6));
+    if (text.length > 2) {
+      var maxByWidth = (r * 1.7) / (text.length * 0.62);
+      if (maxByWidth < fs) fs = maxByWidth;
+    }
+    fs = Math.max(minFs, Math.min(fs, r * 2.0));   /* 不许超过球径，避免溢出 */
+
+    ctx.fillStyle = THEME.number;
+    ctx.font = "bold " + fs.toFixed(1) + "px system-ui, sans-serif";
+    ctx.textAlign = "center";
+    ctx.textBaseline = "middle";
+    ctx.fillText(text, cx, cy);
+
+    ctx.restore();
+  }
+
+  /* 18 级配色（必须与 physics.js 的 PALETTE 保持一致） */
+  var PAL_TABLE = [
+      [246, 200, 200], [183, 215, 231], [185, 221, 190], [223, 196, 222], [239, 195, 164], [240, 224, 167],
+      [179, 220, 206], [60, 137, 188], [171, 220, 233], [235, 215, 190], [245, 178, 175], [245, 233, 217],
+      [248, 241, 152], [181, 218, 236], [222, 237, 201], [240, 149, 157], [197, 203, 231], [215, 208, 232]
+  ];
+
+  function levelColorOf(v, level) {
+    /* ★ 等级从 1 开始对应第 1 个颜色（level=1 → PAL_TABLE[0]） */
+    var i2 = (level - 1) % PAL_TABLE.length;
+    if (i2 < 0) i2 += PAL_TABLE.length;
+    return PAL_TABLE[i2];
+  }
+
+  /* 合成闪烁：颜色从「目标色的一半深度」渐变到目标色。
+   *
+   * 参数：
+   *   level  球的等级（决定目标色）
+   *   k      进度 0→1（0 = 刚开始闪，1 = 闪烁结束）
+   *
+   * 起点是「目标色向白色靠拢一半」，随 k 增大逐渐回到目标色。
+   */
+  function flashColorOf(v, level, k) {
+    var ti = (level - 1) % PAL_TABLE.length;
+    if (ti < 0) ti += PAL_TABLE.length;
+    var target = PAL_TABLE[ti];
+    if (!(k < 1)) return target;
+    if (k < 0) k = 0;
+
+    /* 起点：目标色**向白色靠拢一半**（发白的浅色）。
+     *
+     * 系数 0.75：起点 = target + (255 - target) × 0.75
+     *   → 起点非常接近纯白，色差是目标色到白色距离的 75%
+     *   → 各等级差值 21~90，都能看出来
+     *
+     * 曾用 0.5（target 与白的中点），差值只有 14~60，
+     * 值128/1024 几乎看不出变化，所以提到 0.75。
+     */
+    var r0 = target[0] + (255 - target[0]) * 0.75;
+    var g0 = target[1] + (255 - target[1]) * 0.75;
+    var b0 = target[2] + (255 - target[2]) * 0.75;
+
+    /* 平滑过渡（ease-out，前快后慢，看起来更像"亮起来"） */
+    var t2 = 1 - (1 - k) * (1 - k);
+
+    return [
+      Math.round(r0 + (target[0] - r0) * t2),
+      Math.round(g0 + (target[1] - g0) * t2),
+      Math.round(b0 + (target[2] - b0) * t2)
+    ];
+  }
+
+  /* ---------------------------------------------------------------- 弹簧计量器 */
+  /* 放在**场地顶部之上**的留白带里，不压场地 */
+  function drawGauges(ctx, v, game) {
+    var sides = [
+      { sp: game.springs.L, align: "left" },
+      { sp: game.springs.R, align: "right" }
+    ];
+    var barW = v.cfg.W * v.scale * 0.30;
+    var barH = Math.max(4, 6 * v.ui);
+    var topY = v.oy - 6 * v.ui;
+    if (topY - barH < 2) return;         /* 顶部太窄（横屏）就不画，别压场地 */
+
+    for (var i = 0; i < 2; i++) {
+      var s = sides[i];
+      var x = s.align === "left"
+        ? v.ox + 2 * v.ui
+        : v.ox + v.cfg.W * v.scale - barW - 2 * v.ui;
+      var g = Math.max(0, Math.min(1, s.sp.gauge || 0));
+
+      /* 底槽 */
+      ctx.fillStyle = "rgba(0,0,0,0.10)";
+      ctx.fillRect(x, topY - barH, barW, barH);
+
+      /* 填充（满值时变红） */
+      var full = g >= 0.999;
+      ctx.fillStyle = full ? THEME.danger : THEME.accent;
+      var fillW = barW * g;
+      if (s.align === "left") ctx.fillRect(x, topY - barH, fillW, barH);
+      else ctx.fillRect(x + (barW - fillW), topY - barH, fillW, barH);
+    }
+  }
+
+  /* ---------------------------------------------------------------- HUD */
+  /* ★ 手机适配：HUD 不再压场地，按屏幕形状选位置。
+   *
+   *   竖屏（场地几乎占满宽度）→ 画在**顶部留白带**里
+   *   横屏（场地两侧有大片空白）→ 画在**左右两侧空白**里
+   *
+   * 原来的实现把分数画在 v.oy+4，也就是场地内部左上角，
+   * 会压住最上层那只球；而且横屏时顶部留白只有 8px，什么都放不下。
+   */
+  function drawHUD(ctx, v, game) {
+    var cfg = v.cfg;
+    var ui = v.ui;
+    var fieldW = cfg.W * v.scale;
+    var fieldH = cfg.H * v.scale;
+    var sideSpace = v.ox - v.pad.left;          /* 左侧空白宽度 */
+    var bandH = v.pad.top;
+
+    var maxV = game.highest >= 0 ? Math.pow(2, game.highest) : 0;
+    var scoreTxt = String(game.score);
+    var maxTxt = maxV ? String(maxV) : "-";
+
+    var wide = sideSpace >= 90 * ui;            /* 横屏：两侧有地方 */
+
+    if (wide) {
+      /* ---------- 横屏：左右两侧空白 ---------- */
+      var barW = Math.min(sideSpace - 16 * ui, 200 * ui);
+      var cxL = v.pad.left + barW * 0.5 + 8 * ui;
+      var cxR = v.canvas.width - v.pad.left - barW * 0.5 - 8 * ui;
+      var cyTop = v.oy + 18 * ui;
+
+      ctx.textAlign = "center";
+      ctx.textBaseline = "middle";
+
+      /* 左：分数 */
+      ctx.font = "bold " + (26 * ui).toFixed(1) + "px system-ui, sans-serif";
+      ctx.fillStyle = THEME.text;
+      ctx.fillText(scoreTxt, cxL, cyTop);
+      ctx.font = (11 * ui).toFixed(1) + "px system-ui, sans-serif";
+      ctx.fillStyle = THEME.dim;
+      ctx.fillText("分数", cxL, cyTop + 22 * ui);
+
+      /* 右：最高 */
+      ctx.font = "bold " + (26 * ui).toFixed(1) + "px system-ui, sans-serif";
+      ctx.fillStyle = THEME.text;
+      ctx.fillText(maxTxt, cxR, cyTop);
+      ctx.font = (11 * ui).toFixed(1) + "px system-ui, sans-serif";
+      ctx.fillStyle = THEME.dim;
+      ctx.fillText("最高", cxR, cyTop + 22 * ui);
+
+      /* 左下方：连锁 */
+      if (game.chain > 0) {
+        ctx.font = "bold " + (16 * ui).toFixed(1) + "px system-ui, sans-serif";
+        ctx.fillStyle = THEME.accent;
+        ctx.fillText("连锁 x" + (1 + game.chain), cxL, v.oy + fieldH - 22 * ui);
+      }
+    } else if (bandH >= 18 * ui) {
+      /* ---------- 竖屏：顶部留白带 ---------- */
+      var cy = Math.max(12 * ui, bandH * 0.52);
+      var padX = v.ox + 2 * ui;
+
+      ctx.textBaseline = "middle";
+
+      ctx.textAlign = "left";
+      ctx.font = "bold " + (20 * ui).toFixed(1) + "px system-ui, sans-serif";
+      ctx.fillStyle = THEME.text;
+      ctx.fillText(scoreTxt, padX, cy);
+      ctx.font = (10 * ui).toFixed(1) + "px system-ui, sans-serif";
+      ctx.fillStyle = THEME.dim;
+      ctx.fillText("分数", padX, cy + 15 * ui);
+
+      ctx.textAlign = "right";
+      ctx.font = "bold " + (20 * ui).toFixed(1) + "px system-ui, sans-serif";
+      ctx.fillStyle = THEME.text;
+      ctx.fillText(maxTxt, v.ox + fieldW - 2 * ui, cy);
+      ctx.font = (10 * ui).toFixed(1) + "px system-ui, sans-serif";
+      ctx.fillStyle = THEME.dim;
+      ctx.fillText("最高", v.ox + fieldW - 2 * ui, cy + 15 * ui);
+
+      /* 中间：连锁 */
+      if (game.chain > 0) {
+        ctx.textAlign = "center";
+        ctx.font = "bold " + (15 * ui).toFixed(1) + "px system-ui, sans-serif";
+        ctx.fillStyle = THEME.accent;
+        ctx.fillText("连锁 x" + (1 + game.chain), v.ox + fieldW * 0.5, cy);
+      }
+    }
+
+    /* 危险提示：场地内泛红 */
+    if (game.overTimer > 0) {
+      var a = Math.min(0.45, game.overTimer * 0.3);
+      ctx.fillStyle = "rgba(210,70,70," + a.toFixed(3) + ")";
+      ctx.fillRect(v.ox, v.oy, fieldW, fieldH);
+    }
+
+    /* 结束 */
+    if (game.gameOver) {
+      ctx.fillStyle = "rgba(255,255,255,0.84)";
+      ctx.fillRect(0, 0, v.canvas.width, v.canvas.height);
+      ctx.textAlign = "center";
+      ctx.textBaseline = "middle";
+      ctx.fillStyle = THEME.danger;
+      ctx.font = "bold " + (26 * ui).toFixed(1) + "px system-ui, sans-serif";
+      ctx.fillText("游戏结束", v.canvas.width / 2, v.canvas.height / 2 - 30 * ui);
+      ctx.fillStyle = THEME.text;
+      ctx.font = (17 * ui).toFixed(1) + "px system-ui, sans-serif";
+      ctx.fillText("得分 " + game.score, v.canvas.width / 2, v.canvas.height / 2 + 8 * ui);
+      ctx.fillStyle = THEME.dim;
+      ctx.font = (13 * ui).toFixed(1) + "px system-ui, sans-serif";
+      ctx.fillText("点击屏幕重新开始", v.canvas.width / 2, v.canvas.height / 2 + 40 * ui);
+      ctx.textBaseline = "middle";
+    }
+  }
+
+  /* ---------------------------------------------------------------- 瞄准 */
+  function drawAim(ctx, v, game, aim) {
+    if (!aim) return;
+
+    /* ★ 箭头长度上限 = 场地较短边的一半。
+     *   拖得再远箭头也不再变长 —— 但速度仍然按 t 增长到最大值。
+     *   这样"满蓄力"有个明确的可视信号。 */
+    var maxLenWorld = Math.min(v.cfg.W, v.cfg.H) * 0.5;
+    var t = aim.t === undefined ? 1 : Math.min(aim.t, 1);
+    var useLen = maxLenWorld * t;
+    var dist = Math.sqrt(aim.dx * aim.dx + aim.dy * aim.dy) || 1;
+    var ux = aim.dx / dist, uy = aim.dy / dist;
+
+    var p0 = toScreen(v, aim.x, aim.y);
+    var p1 = toScreen(v, aim.x + ux * useLen, aim.y + uy * useLen);
+
+    ctx.strokeStyle = THEME.text;
+    ctx.lineWidth = 2 * v.ui;
+    ctx.beginPath();
+    ctx.moveTo(p0[0], p0[1]);
+    ctx.lineTo(p1[0], p1[1]);
+    ctx.stroke();
+
+    /* 箭头 */
+    var sdx = p1[0] - p0[0], sdy = p1[1] - p0[1];
+    var slen = Math.sqrt(sdx * sdx + sdy * sdy) || 1;
+    var sx = sdx / slen, sy = sdy / slen;
+    var aw = 12 * v.ui;
+    ctx.beginPath();
+    ctx.moveTo(p1[0], p1[1]);
+    ctx.lineTo(p1[0] - sx * aw - sy * aw * 0.55, p1[1] - sy * aw + sx * aw * 0.55);
+    ctx.lineTo(p1[0] - sx * aw + sy * aw * 0.55, p1[1] - sy * aw - sx * aw * 0.55);
+    ctx.closePath();
+    ctx.fillStyle = THEME.text;
+    ctx.fill();
+
+    /* 满蓄力：箭头末端加脉冲环 */
+    if (t >= 0.999) {
+      var pulse = 0.5 + 0.5 * Math.sin((game.t || 0) * 14);
+      ctx.save();
+      ctx.strokeStyle = THEME.danger;
+      ctx.globalAlpha = 0.35 + pulse * 0.45;
+      ctx.lineWidth = 2 * v.ui;
+      ctx.beginPath();
+      ctx.arc(p1[0], p1[1], (9 + pulse * 4) * v.ui, 0, Math.PI * 2);
+      ctx.stroke();
+      ctx.restore();
+    }
+
+    /* 弹道虚线（世界坐标下按物理重力积分）
+     *
+     * 注意 aim.dx/dy 已经是**世界坐标**下的方向（play.html 里算的），
+     * 所以这里直接用 ux/uy，不需要再翻 y 轴符号。
+     * 之前写成 -uy 会让弹道朝反方向飞、立刻越界，只剩 1 个点。
+     */
+    var speed = aim.speed || 12;
+    var g = v.cfg.gravity;
+    var step = v.cfg.W / 120;          /* 采样步长（世界单位对应的时间） */
+    var tStep = 0.035;
+    ctx.fillStyle = "rgba(90,90,105,0.75)";      /* 白底：用深灰弹道点 */
+    for (var i = 1; i <= 36; i++) {
+      var tt = i * tStep;
+      var wx = aim.x + ux * speed * tt;
+      var wy = aim.y + uy * speed * tt - 0.5 * g * tt * tt;
+      if (wy < 0 || wy > v.cfg.H || wx < 0 || wx > v.cfg.W) break;
+      var sp = toScreen(v, wx, wy);
+      if (i % 2 === 0) {
+        var rr = Math.max(1.5, (3.5 - i * 0.06) * v.ui);
+        ctx.beginPath();
+        ctx.arc(sp[0], sp[1], rr, 0, Math.PI * 2);
+        ctx.fill();
+      }
+    }
+    void step;
+  }
+
+  /* ---------------------------------------------------------------- 主绘制 */
+  function draw(ctx, v, game, aim) {
+    var ui = v.ui;
+
+    /* ★ 手机适配：把画布清成背景色。
+     *
+     * 原来只有 drawField 里的 fillRect(0,0,canvas) 负责刷底，
+     * 但那时 canvas 一定等于场地大小，看不出问题。
+     * 现在画布大于场地（上下留了 HUD 带），必须显式清屏，
+     * 否则 HUD 带会残留上一帧的像素。
+     */
+    ctx.fillStyle = THEME.bg;
+    ctx.fillRect(0, 0, v.canvas.width, v.canvas.height);
+
+    /* ★ 满蓄力：像「弓上弦」一样的紧绷感
+     *
+     * 两层效果：
+     *   1) 轻微抖动（幅度 0.6px，高频微颤 —— 弦绷紧后的小幅震颤）
+     *   2) 朝「拉弦方向」持续偏移（2.5px，像弦被拉开后整个场景被拽住）
+     *
+     * 之前的实现只有 ±1.6px 的纯抖动，看起来像"手在抖"；
+     * 加上方向性偏移后才有"张力"的感觉。
+     */
+    var shook = false;
+    if (aim && aim.t >= 0.999) {
+      var tt = game.t || 0;
+
+      /* 1) 微颤：幅度小、频率高 */
+      var amp = 0.6 * ui;
+      var ox2 = (Math.sin(tt * 61.0) + Math.sin(tt * 43.0) * 0.55) * amp;
+      var oy2 = (Math.cos(tt * 67.0) + Math.cos(tt * 47.0) * 0.55) * amp;
+
+      /* 2) 方向性偏移：朝瞄准的反方向拉（弓弦被拉开的反作用）
+       *
+       * aim.dx/dy 是世界坐标下的瞄准方向（球会朝这里飞），
+       * 屏幕 y 轴相反 → 屏幕上的"拉弦方向"是 (-dx, +dy)
+       */
+      var pullLen = Math.sqrt(aim.dx * aim.dx + aim.dy * aim.dy) || 1;
+      var pull = 2.5 * ui;
+      var px2 = -aim.dx / pullLen * pull;
+      var py2 = aim.dy / pullLen * pull;
+
+      ctx.save();
+      ctx.translate(ox2 + px2, oy2 + py2);
+      shook = true;
+    }
+
+    drawField(ctx, v);
+    drawBumpers(ctx, v);
+
+    /* 场上球（pool 里的球单独画，带透明度） */
+    var inPool = {};
+    for (var p = 0; p < game.pool.length; p++) inPool[game.pool[p].slot] = true;
+
+    for (var i = 0; i < game.n; i++) {
+      if (inPool[i]) continue;
+      drawBlob(ctx, v, game, i, 1);
+    }
+    /* 顶部球：半透明，区分"待投" */
+    for (var q = 0; q < game.pool.length; q++) {
+      drawBlob(ctx, v, game, game.pool[q].slot, 0.72);
+    }
+
+    drawGauges(ctx, v, game);
+    drawAim(ctx, v, game, aim);
+    drawHUD(ctx, v, game);
+
+    if (shook) ctx.restore();
+  }
+
+  return {
+    THEME: THEME,
+    makeView: makeView,
+    toScreen: toScreen,
+    draw: draw,
+    drawBlob: drawBlob,
+    blobOutline: blobOutline,
+    chaikin: chaikin
+  };
+}));
+
+</script>
+<script>
+/* 音效系统：全部用 Web Audio API 程序化合成，不依赖外部音频文件。
+ *
+ * 四个音效：
+ *   1) pick     顶部选中球   —— 麻将摩擦的清脆声
+ *   2) stretch  蓄力拉伸     —— 皮筋绷紧声（随蓄力程度变调）
+ *   3) drop     顶部球脱落   —— 水滴从试管口脱落「啵~」
+ *   4) merge    球合成       —— 水滴入水「嘟铛~」
+ *
+ * 设计原则
+ * --------
+ * · 所有音色都是「合成」的：正弦/三角波 + 包络 + 噪声 + 滤波。
+ *   这样单文件版不需要打包任何音频资源，体积零增长。
+ * · 首次用户交互时才创建 AudioContext（浏览器自动播放策略要求）。
+ * · 每种音效有独立的音量，方便单独调。
+ */
+(function (root) {
+  "use strict";
+
+  var ctx = null;          /* AudioContext */
+  var master = null;       /* 总音量节点 */
+  var ready = false;
+  var enabled = true;
+
+  /* 音量配置（0~1） */
+  var VOL = {
+    pick: 0.22,
+    /* 蓄力音整体压到其他音效的一半。
+     * 注意：它是「高频 + 密集重复」的音，虽然单次能量不高，
+     * 但连续拖拽时会叠加，实际听起来比 RMS 更响，
+     * 所以这里在数值上也直接砍半。 */
+    stretch: 0.05,
+    drop: 0.30,
+    merge: 0.35,
+    cancel: 0.18
+  };
+
+  /* 节流：防止同一帧内触发太多次 */
+  var lastPlay = {};
+
+  function now() {
+    return ctx ? ctx.currentTime : 0;
+  }
+
+  function ensure() {
+    if (ctx) return true;
+    try {
+      var AC = root.AudioContext || root.webkitAudioContext;
+      if (!AC) return false;
+      ctx = new AC();
+      master = ctx.createGain();
+      master.gain.value = 0.9;
+      master.connect(ctx.destination);
+      ready = true;
+      return true;
+    } catch (e) {
+      return false;
+    }
+  }
+
+  /* 门限：同一种音效在 ms 内最多触发一次 */
+  function gate(name, ms) {
+    var t = (root.performance && root.performance.now) ? root.performance.now() : Date.now();
+    if (lastPlay[name] && t - lastPlay[name] < ms) return false;
+    lastPlay[name] = t;
+    return true;
+  }
+
+  /* ---------------------------------------------------------------- 工具 */
+
+  /* 噪声缓冲（用于摩擦声、水声的质感） */
+  var noiseBuf = null;
+  function getNoise() {
+    if (noiseBuf) return noiseBuf;
+    var len = Math.floor(ctx.sampleRate * 0.6);
+    var buf = ctx.createBuffer(1, len, ctx.sampleRate);
+    var d = buf.getChannelData(0);
+    for (var i = 0; i < len; i++) d[i] = Math.random() * 2 - 1;
+    noiseBuf = buf;
+    return buf;
+  }
+
+  /* 包络：attack → decay（用指数衰减更自然） */
+  function envGain(t0, attack, decay, peak, dest) {
+    var g = ctx.createGain();
+    g.gain.setValueAtTime(0.0001, t0);
+    g.gain.exponentialRampToValueAtTime(Math.max(0.0001, peak), t0 + attack);
+    g.gain.exponentialRampToValueAtTime(0.0001, t0 + attack + decay);
+    g.connect(dest);
+    return g;
+  }
+
+  /* 单个正弦分量 */
+  function tone(t0, freq, dur, vol, dest, type, freqEnd) {
+    var o = ctx.createOscillator();
+    o.type = type || "sine";
+    o.frequency.setValueAtTime(freq, t0);
+    if (freqEnd !== undefined && freqEnd !== null) {
+      o.frequency.exponentialRampToValueAtTime(Math.max(20, freqEnd), t0 + dur);
+    }
+    var g = envGain(t0, Math.min(0.008, dur * 0.15), dur, vol, dest);
+    o.connect(g);
+    o.start(t0);
+    o.stop(t0 + dur + 0.05);
+    return o;
+  }
+
+  /* ---------------------------------------------------------------- 音效 1
+   * 顶部选中球：麻将碰撞的清脆「嗒」
+   *
+   * 麻将牌的材质是硬塑料/骨料，碰撞声特点是：
+   *   · 一个很短的宽带瞬态（噪声）
+   *   · 叠加 2~3 个高频共振峰（1.8k / 2.9k / 4.2k 附近）
+   *   · 衰减极快（40~70ms）
+   */
+  function sPick() {
+    if (!ensure()) return;
+    if (!enabled || !gate("pick", 45)) return;
+
+    var t0 = now();
+    var out = ctx.createGain();
+    out.gain.value = VOL.pick;
+    out.connect(master);
+
+    /* 瞬态：短噪声 */
+    var ns = ctx.createBufferSource();
+    ns.buffer = getNoise();
+    var nf = ctx.createBiquadFilter();
+    nf.type = "bandpass";
+    nf.frequency.value = 3200;
+    nf.Q.value = 1.2;
+    var ng = envGain(t0, 0.001, 0.035, 1.0, out);
+    ns.connect(nf); nf.connect(ng);
+    ns.start(t0); ns.stop(t0 + 0.08);
+
+    /* 共振峰：三个高频正弦，模拟硬物碰撞的"脆" */
+    tone(t0, 1850, 0.055, 0.55, out, "sine");
+    tone(t0, 2930, 0.045, 0.38, out, "sine");
+    tone(t0, 4180, 0.032, 0.22, out, "sine");
+  }
+
+  /* ---------------------------------------------------------------- 音效 2
+   * 蓄力拉伸：皮筋拨动声
+   *
+   * ★ 设计要点（这是第二版，第一版是错的）
+   *
+   * 第一版用的是「持续音」—— 按下就起一个振荡器，拖拽时改频率。
+   * 问题：**不动的时候也在响**，像背景嗡鸣，不是"拨皮筋"的感觉。
+   *
+   * 现在改成「变化驱动」：
+   *   · 只有箭头长度**真的在变**时才发声
+   *   · 停止拖拽 → 立刻安静
+   *   · 音调随**变化速率**变（拉得越快音越高）
+   *   · 每次是一声短促的"嘣"，像指甲划过绷紧的弦
+   *
+   * @param rate 变化速率 = |Δt| / Δtime（每秒的蓄力变化量）
+   * @param t    当前蓄力程度 0~1（影响音量）
+   */
+  function sStretch(rate, t) {
+    if (!ensure() || !enabled) return;
+    if (rate === undefined || rate === null) rate = 0;
+    if (t === undefined || t === null) t = 0.5;
+
+    /* 变化太慢 → 不发声（"没有变化的时候不使用音效"） */
+    if (rate < 0.35) return;
+
+    /* 节流：12ms —— 必须小于一帧（16.7ms），
+     * 否则连续拖拽时大部分帧都被拦掉，听起来断续。 */
+    if (!gate("stretch", 12)) return;
+
+    var t0 = now();
+    var out = ctx.createGain();
+    /* 音量：拉得越快越响，但整体压得很低（约为其他音效的一半） */
+    var vol = VOL.stretch * Math.min(1.0, 0.30 + rate * 0.45);
+    out.gain.value = vol;
+    out.connect(master);
+
+    /* 音高随速率变化。
+     *
+     * rate 的实际范围：慢拖约 3，快拖约 15（实测）。
+     * 用对数映射把它压到可听且不刺耳的区间：
+     *   rate=0.35 → 320Hz（刚起步，低沉）
+     *   rate=1    → 440Hz
+     *   rate=3    → 730Hz
+     *   rate=8    → 1100Hz
+     *   rate=15   → 1500Hz
+     *   rate=40+  → 2400Hz（封顶）
+     *
+     * 公式：f = 320 × 2^(clamp(log2(rate/0.35) × 0.42, 0, 1.85))
+     *   对数尺度保证"速率翻倍 = 音高固定升高"，听感线性。
+     */
+    var rr = Math.max(0.35, rate);
+    var oct = Math.log(rr / 0.35) / Math.LN2 * 0.48;
+    if (oct > 2.9) oct = 2.9;
+    if (oct < 0) oct = 0;
+    var f0 = 320 * Math.pow(2, oct);
+
+    /* 主体：极短的三角波 + 一点上滑（像弦被拨动的瞬间） */
+    tone(t0, f0, 0.045, 0.75, out, "triangle", f0 * 1.12);
+
+    /* 二次谐波：增加"摩擦"的质感，速率高时更明显 */
+    tone(t0, f0 * 2.03, 0.028, 0.16 + rate * 0.09, out, "sine", f0 * 2.2);
+
+    /* 极短的噪声瞬态：模拟指甲划过橡胶的"嘶" */
+    if (rate > 0.8) {
+      var ns = ctx.createBufferSource();
+      ns.buffer = getNoise();
+      var nf = ctx.createBiquadFilter();
+      nf.type = "bandpass";
+      nf.frequency.value = Math.min(6000, f0 * 3.5);
+      nf.Q.value = 2.2;
+      var ng = envGain(t0, 0.001, 0.022, 0.14, out);
+      ns.connect(nf); nf.connect(ng);
+      ns.start(t0); ns.stop(t0 + 0.05);
+    }
+  }
+
+  /* ---------------------------------------------------------------- 音效 3
+   * 顶部球脱落：水滴从试管口脱落「啵~」
+   *
+   * 真实的水滴脱落声是一个**上滑**的音高（气泡体积由小变大 → 共振频率下降？
+   * 实际上"啵"是气泡生成瞬间的驻波，频率由 3~6kHz 快速**下降**到 1kHz 左右，
+   * 听起来像"啵"）。
+   *
+   * 这里：正弦从 1200Hz 快速下滑到 320Hz，衰减 90ms，
+   * 再叠一点低通噪声做"孔口"的空气感。
+   */
+  function sDrop() {
+    if (!ensure()) return;
+    if (!enabled || !gate("drop", 60)) return;
+
+    var t0 = now();
+    var out = ctx.createGain();
+    out.gain.value = VOL.drop;
+    out.connect(master);
+
+    /* 主体：下滑音 —— "啵" */
+    tone(t0, 1150, 0.085, 0.85, out, "sine", 300);
+    /* 低八度补厚度 */
+    tone(t0, 575, 0.075, 0.30, out, "sine", 180);
+
+    /* 孔口的空气声 */
+    var ns = ctx.createBufferSource();
+    ns.buffer = getNoise();
+    var nf = ctx.createBiquadFilter();
+    nf.type = "lowpass";
+    nf.frequency.setValueAtTime(1800, t0);
+    nf.frequency.exponentialRampToValueAtTime(400, t0 + 0.09);
+    var ng = envGain(t0, 0.004, 0.07, 0.35, out);
+    ns.connect(nf); nf.connect(ng);
+    ns.start(t0); ns.stop(t0 + 0.12);
+  }
+
+  /* ---------------------------------------------------------------- 音效 3b
+   * 取消投射：轻轻的「收回」声
+   *
+   * 不是失败提示音，只是一个"撤销"的听觉反馈：
+   * 一个简短的下滑音，比脱落音更闷、更轻，暗示"收回来了"。
+   */
+  function sCancel() {
+    if (!ensure()) return;
+    if (!enabled || !gate("cancel", 80)) return;
+
+    var t0 = now();
+    var out = ctx.createGain();
+    out.gain.value = VOL.cancel;
+    out.connect(master);
+
+    /* 下滑 + 闷音：400Hz → 180Hz */
+    tone(t0, 400, 0.075, 0.7, out, "sine", 180);
+    /* 一点点噪声，模拟"摩擦收回" */
+    var ns = ctx.createBufferSource();
+    ns.buffer = getNoise();
+    var nf = ctx.createBiquadFilter();
+    nf.type = "lowpass";
+    nf.frequency.value = 900;
+    var ng = envGain(t0, 0.004, 0.055, 0.22, out);
+    ns.connect(nf); nf.connect(ng);
+    ns.start(t0); ns.stop(t0 + 0.10);
+  }
+
+  /* ---------------------------------------------------------------- 音效 4
+   * 球合成：水滴入水「嘟铛~」
+   *
+   * 两层结构：
+   *   「嘟」—— 入水瞬间的低频闷响（水滴冲击水面）
+   *   「铛」—— 水面回弹的高频余韵（气泡振荡，1.6kHz + 2.4kHz）
+   *
+   * 等级越高，音高越高（合成越大越"贵"），并有轻微的上滑。
+   *
+   * @param level 合成后的等级（1 起）
+   */
+  function sMerge(level) {
+    if (!ensure()) return;
+    if (!enabled || !gate("merge", 40)) return;
+
+    var lv = level || 1;
+    /* 等级 → 音高：每级升 6%，范围压在一个八度内避免刺耳 */
+    var pitch = Math.min(1.9, Math.pow(1.06, lv - 1));
+
+    var t0 = now();
+    var out = ctx.createGain();
+    out.gain.value = VOL.merge;
+    out.connect(master);
+
+    /* 「嘟」：低频冲击，短促 */
+    tone(t0, 150 * pitch, 0.075, 0.75, out, "sine", 95 * pitch);
+
+    /* 「铛」：两条高频余韵，错开 12ms 形成"铛~"的拖尾 */
+    tone(t0 + 0.012, 1180 * pitch, 0.20, 0.42, out, "sine", 1080 * pitch);
+    tone(t0 + 0.012, 1760 * pitch, 0.16, 0.26, out, "sine", 1620 * pitch);
+    tone(t0 + 0.030, 2360 * pitch, 0.11, 0.14, out, "sine");
+
+    /* 水花的噪声尾巴 */
+    var ns = ctx.createBufferSource();
+    ns.buffer = getNoise();
+    var nf = ctx.createBiquadFilter();
+    nf.type = "bandpass";
+    nf.frequency.setValueAtTime(2600, t0);
+    nf.frequency.exponentialRampToValueAtTime(900, t0 + 0.18);
+    nf.Q.value = 1.4;
+    var ng = envGain(t0, 0.006, 0.16, 0.30, out);
+    ns.connect(nf); nf.connect(ng);
+    ns.start(t0); ns.stop(t0 + 0.25);
+  }
+
+  /* ---------------------------------------------------------------- 接口 */
+
+  var SOBAudio = {
+    /* 首次用户交互时调用，解锁 AudioContext */
+    unlock: function () {
+      if (!ensure()) return false;
+      if (ctx.state === "suspended") ctx.resume();
+      return true;
+    },
+
+    setEnabled: function (on) { enabled = !!on; },
+    isEnabled: function () { return enabled; },
+
+    setVolume: function (name, v) {
+      if (VOL[name] !== undefined) VOL[name] = Math.max(0, Math.min(1, v));
+    },
+
+    pick: sPick,
+    stretch: sStretch,          /* 变化驱动：rate 速率, t 蓄力程度 */
+    drop: sDrop,
+    cancel: sCancel,       /* 取消投射 */
+    merge: sMerge,
+
+    /* 调试用：一次性播放全部 */
+    _test: function () {
+      sPick();
+      setTimeout(function () { sStretch(1.2, 0.8); }, 200);
+      setTimeout(sDrop, 420);
+      setTimeout(function () { sMerge(3); }, 660);
+    }
+  };
+
+  if (typeof module !== "undefined" && module.exports) module.exports = SOBAudio;
+  else root.SOBAudio = SOBAudio;
+})(typeof window !== "undefined" ? window : this);
+
+</script>
+<script>
+(function () {
+  "use strict";
+
+  var cv = document.getElementById("cv");
+  var ctx = cv.getContext("2d");
+
+  /* ---------------------------------------------------------------- 布局参数
+   *
+   * ★ 手机适配的关键改动：画布的**逻辑空间 = CSS 像素**。
+   *
+   * 旧实现是固定 720×960 的逻辑画布，再靠 CSS 缩放到屏幕，
+   * 于是 DPR=3 的手机上后备缓冲只有 1440×1920，
+   * 而实际需要 393*3 × 852*3 ≈ 1179×2556 —— 被拉伸了 1.3 倍，画面发虚。
+   *
+   * 现在：css 尺寸 = 屏幕可用尺寸；后备缓冲 = css × dpr；
+   *       ctx.setTransform(dpr,…) 之后，所有绘制坐标直接就是 CSS px。
+   *       → 物理尺寸完全不变（世界坐标与逻辑画布无关），
+   *         但每个 CSS px 都有 dpr 个真实像素，不再发虚。
+   */
+  var DPR_CAP = 3;
+
+  /* HUD 留白带（CSS px）。写死最小值，再按屏高按比例加一点。
+   *
+   * ★ 只留上下，左右收到 4px：场地是 10:11.4 的竖长条，
+   *   而手机屏幕更竖（约 1:2.2），**宽度是限制边**，
+   *   所以每一点横向留白都直接损失场地尺寸。
+   *   （根治办法是改场地宽高比，但那会改动危险线高度和容纳球数，
+   *     属于改玩法，这次不动。）
+   */
+  function padFor(cssW, cssH) {
+    if (cssH >= 560) {
+      var top = Math.round(Math.min(64, Math.max(48, cssH * 0.072)));
+      var bot = Math.round(Math.min(46, Math.max(30, cssH * 0.050)));
+      return { top: top, right: 4, bottom: bot, left: 4 };
+    }
+    /* 横屏手机：竖向空间不够，只留最小边距，HUD 会自动隐藏 */
+    return { top: 8, right: 4, bottom: 8, left: 4 };
+  }
+
+  var cfg = new SOB.Config();
+  var view = null;
+  var game = new SOB.Game(cfg, (Date.now() % 99999) | 0);
+
+  /* 状态 */
+  var audioOn = true;
+  var aiming = null;        /* { blob } */
+  var aimVec = null;
+  var aimLeft = false;
+  var lastStretchTime = 0;
+  var lastStretchT = 0;
+
+  /* 点按 vs 拖拽的判定 */
+  var downPos = null;       /* { x, y, t } 屏幕 CSS px */
+  var TAP_MAX_PX = 16;      /* 手指移动小于这个值算「点按」 */
+  var TAP_MAX_MS = 400;
+
+  function isTouch() {
+    return (window.matchMedia && window.matchMedia("(pointer: coarse)").matches) ||
+           ("ontouchstart" in window);
+  }
+
+  /* ---------------------------------------------------------------- 画布尺寸 */
+  function resize() {
+    var dpr = Math.min(window.devicePixelRatio || 1, DPR_CAP);
+    var availW = window.innerWidth;
+    var availH = window.innerHeight;
+
+    /* CSS 尺寸 = 整屏（HUD 画在画布内的留白带里，不走 DOM 叠加） */
+    var w = Math.max(1, Math.floor(availW));
+    var h = Math.max(1, Math.floor(availH));
+
+    cv.style.width = w + "px";
+    cv.style.height = h + "px";
+    cv.width = Math.round(w * dpr);
+    cv.height = Math.round(h * dpr);
+
+    /* 把 dpr 吸收进变换：之后所有坐标都是 CSS px */
+    ctx.setTransform(dpr, 0, 0, dpr, 0, 0);
+
+    view = SOBRender.makeView(cfg, { width: w, height: h }, padFor(w, h));
+  }
+
+  /* 屏幕坐标 → 世界坐标 */
+  function toWorld(clientX, clientY) {
+    var rect = cv.getBoundingClientRect();
+    var px = clientX - rect.left;
+    var py = clientY - rect.top;
+    return {
+      x: (px - view.ox) / view.scale,
+      y: cfg.H - (py - view.oy) / view.scale
+    };
+  }
+
+  /* ---------------------------------------------------------------- 输入 */
+  function pickPoolBlob(wx, wy) {
+    var best = null, bd = 1e9;
+    /* ★ 手机上手指比鼠标粗，选中范围放大到 1.5 倍，
+       但仍限制在场地内，避免误选到远处的球 */
+    var hitK = isTouch() ? 3.0 : 2.2;
+    for (var i = 0; i < game.pool.length; i++) {
+      var b = game.pool[i];
+      var d = Math.hypot(wx - b.x, wy - b.y);
+      if (d < b.r * hitK && d < bd) { bd = d; best = b; }
+    }
+    return best;
+  }
+
+  function computeAim(blob, wx, wy) {
+    var dx = wx - blob.x;
+    var dy = wy - blob.y;
+    var dist = Math.hypot(dx, dy);
+    if (dist < 1e-6) return null;
+    /* 蓄力上限 = 场地较短边的一半 */
+    var maxDrag = Math.min(cfg.W, cfg.H) * 0.5;
+    var t = Math.min(dist / maxDrag, 1);
+    var speed = cfg.launch_min + (cfg.launch_max - cfg.launch_min) * t;
+    return { x: blob.x, y: blob.y, dx: dx, dy: dy, speed: speed, t: t };
+  }
+
+  function isOverPoolBlob(wx, wy) {
+    var hitK = isTouch() ? 3.0 : 2.2;
+    for (var i = 0; i < game.pool.length; i++) {
+      var b = game.pool[i];
+      if (Math.hypot(wx - b.x, wy - b.y) < b.r * hitK) return true;
+    }
+    return false;
+  }
+
+  function restart() {
+    game = new SOB.Game(cfg, (Date.now() % 99999) | 0);
+    aiming = null; aimVec = null; aimLeft = false;
+    lastStretchTime = 0; lastStretchT = 0;
+    downPos = null;
+  }
+
+  /* ================================================================
+   * 输入：同时支持 Pointer Events 和 Touch Events
+   *
+   * ★ 为什么必须双轨
+   *   QQ / 微信内置浏览器（X5 内核，尤其旧版）对 Pointer Events
+   *   支持极差，很多版本根本不派发 pointerdown。
+   *   如果只监听 pointer*，在 QQ 里点屏幕完全没反应 —— 表现就是
+   *   「画面在动但点了没反应」或干脆白屏。
+   *   这里两套都挂，用一个 inited 标记保证同一次操作只处理一遍。
+   * ================================================================ */
+
+  /* 统一的 pointerId：pointer 事件用它自己的，touch 事件固定 1 */
+  var activeId = null;
+
+  function evId(ev) {
+    return ev.pointerId !== undefined ? ev.pointerId : 1;
+  }
+
+  /* 取坐标：pointer 用 clientX/Y，touch 用 touches[0] */
+  function evPos(ev) {
+    if (ev.touches && ev.touches.length) {
+      return { x: ev.touches[0].clientX, y: ev.touches[0].clientY };
+    }
+    if (ev.changedTouches && ev.changedTouches.length) {
+      return { x: ev.changedTouches[0].clientX, y: ev.changedTouches[0].clientY };
+    }
+    return { x: ev.clientX, y: ev.clientY };
+  }
+
+  function onDown(ev, id) {
+    /* 多点触控：只认第一根手指 */
+    if (activeId !== null) return;
+    activeId = id;
+
+    if (game.gameOver) return;
+
+    if (window.SOBAudio) {
+      window.SOBAudio.unlock();
+      window.SOBAudio.setEnabled(audioOn);
+    }
+
+    var p = evPos(ev);
+    downPos = { x: p.x, y: p.y, t: Date.now() };
+
+    var w = toWorld(p.x, p.y);
+    var blob = pickPoolBlob(w.x, w.y);
+    if (blob) {
+      aiming = { blob: blob };
+      aimLeft = false;
+      if (cv.setPointerCapture && ev.pointerId !== undefined) {
+        try { cv.setPointerCapture(ev.pointerId); } catch (e) {}
+      }
+      aimVec = null;                 /* 点按不显示箭头，拖起来才显示 */
+      if (window.SOBAudio) window.SOBAudio.pick();
+    }
+  }
+
+  function onMove(ev, id) {
+    if (activeId !== id) return;
+    if (!aiming || !downPos) return;
+
+    var p = evPos(ev);
+    var moved = Math.hypot(p.x - downPos.x, p.y - downPos.y);
+
+    /* 触摸抖动抑制：超过死区才真正进入"拖拽瞄准" */
+    if (moved < TAP_MAX_PX) return;
+
+    var w = toWorld(p.x, p.y);
+
+    /* 取消投射：划出球 → 再滑回球 → 取消 */
+    var over = isOverPoolBlob(w.x, w.y);
+    if (!over) {
+      aimLeft = true;
+    } else if (aimLeft) {
+      aiming = null;
+      aimVec = null;
+      lastStretchTime = 0;
+      aimLeft = false;
+      if (window.SOBAudio) window.SOBAudio.cancel();
+      return;
+    }
+
+    var prevT = aimVec ? aimVec.t : 0;
+    aimVec = computeAim(aiming.blob, w.x, w.y);
+
+    if (window.SOBAudio && aimVec) {
+      var nowMs = (window.performance && performance.now) ? performance.now() : Date.now();
+      var dtSec = lastStretchTime ? Math.max(0.008, (nowMs - lastStretchTime) / 1000) : 0.016;
+      var dtT = Math.abs(aimVec.t - prevT);
+      var rate = dtT / dtSec;
+      if (rate >= 0.35) {
+        window.SOBAudio.stretch(rate, aimVec.t);
+        lastStretchTime = nowMs;
+      }
+      lastStretchT = aimVec.t;
+    }
+  }
+
+  function onUp(ev, id) {
+    if (activeId !== id) return;
+    activeId = null;
+
+    /* ★ 结束画面：点一下任意位置就重开。 */
+    if (game.gameOver) {
+      restart();
+      downPos = null;
+      return;
+    }
+
+    if (!aiming) { downPos = null; return; }
+
+    var p = evPos(ev);
+
+    /* 判定是点按还是拖拽 */
+    var isTap = true;
+    if (downPos) {
+      var moved = Math.hypot(p.x - downPos.x, p.y - downPos.y);
+      var held = Date.now() - downPos.t;
+      isTap = (moved < TAP_MAX_PX) && (held < TAP_MAX_MS);
+    }
+
+    if (!isTap && aimVec) {
+      /* 拖拽：按蓄力发射 */
+      var a = aimVec;
+      var len = Math.hypot(a.dx, a.dy) || 1;
+      game.launch(aiming.blob, a.dx / len * a.speed, a.dy / len * a.speed);
+      if (window.SOBAudio) window.SOBAudio.drop();
+    } else if (isTap) {
+      /* ★ 点按：直接原地落下。
+       *
+       * 手机上「按住-拖远-松手」很别扭，轻点一下就能出手更顺手。
+       * 注意方向是**向下**（vy 取负），不是向上抛 ——
+       * 一开始写成 +launch_min 会让球先飞起来再落回，纯属浪费一次投球。
+       */
+      game.launch(aiming.blob, 0, -cfg.launch_min * 0.85);
+      if (window.SOBAudio) window.SOBAudio.drop();
+    }
+
+    aiming = null;
+    aimVec = null;
+    lastStretchTime = 0;
+    aimLeft = false;
+    downPos = null;
+  }
+
+  function onCancel() {
+    activeId = null;
+    aiming = null; aimVec = null;
+    lastStretchTime = 0;
+    aimLeft = false;
+    downPos = null;
+  }
+
+  /* ---- Pointer Events（桌面 + 新安卓/iOS）---- */
+  var hasPointer = false;
+  try {
+    hasPointer = (typeof window.PointerEvent !== "undefined") ||
+                 ("onpointerdown" in document.documentElement);
+  } catch (e) { hasPointer = false; }
+
+  if (hasPointer) {
+    cv.addEventListener("pointerdown", function (ev) {
+      if (!ev.isPrimary) return;
+      onDown(ev, ev.pointerId);
+    }, false);
+    cv.addEventListener("pointermove", function (ev) {
+      if (!ev.isPrimary) return;
+      onMove(ev, ev.pointerId);
+    }, false);
+    cv.addEventListener("pointerup", function (ev) {
+      if (!ev.isPrimary) return;
+      onUp(ev, ev.pointerId);
+    }, false);
+    cv.addEventListener("pointercancel", function (ev) {
+      if (!ev.isPrimary) return;
+      onCancel();
+    }, false);
+  }
+
+  /* ---- Touch Events（QQ / 微信 / 老 X5 内核）----
+   * 即使 hasPointer 为真也挂上：有些内核会派发 pointerdown
+   * 但后续 move/up 丢失。由 activeId 保证不会重复处理。 */
+  var lastTouchAt = 0;      /* 用来吞掉 touch 之后合成的 mouse 事件 */
+
+  cv.addEventListener("touchstart", function (ev) {
+    lastTouchAt = Date.now();
+    if (ev.touches && ev.touches.length > 1) return;   /* 多指忽略 */
+    onDown(ev, 1);
+  }, false);
+
+  cv.addEventListener("touchmove", function (ev) {
+    lastTouchAt = Date.now();
+    onMove(ev, 1);
+    /* 阻止页面滚动/下拉刷新（passive 在某些内核里必须显式写） */
+    if (ev.preventDefault) ev.preventDefault();
+  }, false);
+
+  cv.addEventListener("touchend", function (ev) {
+    lastTouchAt = Date.now();
+    onUp(ev, 1);
+  }, false);
+
+  cv.addEventListener("touchcancel", function () {
+    lastTouchAt = Date.now();
+    onCancel();
+  }, false);
+
+  /* ★ 防重复发射：touch 之后 800ms 内忽略合成的 mouse 事件。
+   *
+   * 老版 X5 / 安卓浏览器在 touchend 后会补发 mousedown/mouseup，
+   * 如果 mouse 兜底也绑了，一次点击就会发射两次（费一个球）。
+   * 这里按时间窗口吞掉。 */
+  function fromTouch() {
+    return Date.now() - lastTouchAt < 800;
+  }
+
+  /* ---- 鼠标（桌面上没 PointerEvent 的极老浏览器兜底）---- */
+  if (!hasPointer) {
+    cv.addEventListener("mousedown", function (ev) {
+      if (fromTouch()) return;
+      onDown(ev, 2);
+    }, false);
+    cv.addEventListener("mousemove", function (ev) {
+      if (fromTouch()) return;
+      onMove(ev, 2);
+    }, false);
+    cv.addEventListener("mouseup", function (ev) {
+      if (fromTouch()) return;
+      onUp(ev, 2);
+    }, false);
+  }
+
+  /* 音效开关按钮 */
+  var sndBtn = document.getElementById("snd");
+  sndBtn.addEventListener("click", function (ev) {
+    ev.stopPropagation();
+    audioOn = !audioOn;
+    sndBtn.classList.toggle("off", !audioOn);
+    sndBtn.textContent = audioOn ? "♪" : "♪";
+    if (window.SOBAudio) window.SOBAudio.setEnabled(audioOn);
+  });
+
+  /* 键盘：桌面上的 R / M 仍然可用 */
+  window.addEventListener("keydown", function (ev) {
+    if (ev.key === "r" || ev.key === "R") restart();
+    if (ev.key === "m" || ev.key === "M") {
+      audioOn = !audioOn;
+      sndBtn.classList.toggle("off", !audioOn);
+      if (window.SOBAudio) window.SOBAudio.setEnabled(audioOn);
+    }
+  });
+
+  /* 提示文案：按设备切换（手机上没有 R 键，不能写 R 重开） */
+  function updateHint() {
+    var el = document.getElementById("hint");
+    if (!el) return;
+    el.textContent = isTouch()
+      ? "按住球拖动瞄准 · 松手投出 · 轻点直接投"
+      : "按住顶部球拖拽瞄准 · 松手投出 · 轻点直投 · R 重开";
+  }
+  updateHint();
+  var resizeTimer = 0;
+  window.addEventListener("resize", function () {
+    /* 手机上地址栏收放会连续触发 resize，节流一下 */
+    clearTimeout(resizeTimer);
+    resizeTimer = setTimeout(resize, 80);
+  });
+  window.addEventListener("orientationchange", function () {
+    clearTimeout(resizeTimer);
+    resizeTimer = setTimeout(resize, 200);
+  });
+
+  /* ★ 主循环的两个状态量必须**先声明**：
+   *   调参面板的「应用并重开」会访问它们（重置计时）。
+   *   var 声明虽然会 hoist，但赋值不会 —— 放在后面会导致
+   *   面板里拿到 undefined 再赋值，主循环反而读到旧值。 */
+  var last = (window.performance && performance.now) ? performance.now() : Date.now();
+  var acc = 0;
+  var STEP = 1 / 60;
+
+  
+
+  /* ---------------------------------------------------------------- 主循环 */
+
+  /* ★ requestAnimationFrame 兜底：
+     QQ 某些内核在后台或被拦截时不派发 rAF，会导致整屏不动。
+     没有 rAF 就退回 setTimeout(16)，至少能跑。 */
+  var raf = window.requestAnimationFrame ||
+            window.webkitRequestAnimationFrame ||
+            function (cb) { return setTimeout(function () { cb(Date.now()); }, 16); };
+
+  function frame(now) {
+    if (now === undefined) now = (window.performance && performance.now) ? performance.now() : Date.now();
+    var dt = (now - last) / 1000;
+    last = now;
+    if (dt > 0.25) dt = 0.25;
+    acc += dt;
+
+    var guard = 0;
+    while (acc >= STEP && guard++ < 5) {
+      game.step(STEP);
+      acc -= STEP;
+    }
+
+    /* 音效 4：消费合并事件 */
+    if (game.events && game.events.length) {
+      for (var ei = 0; ei < game.events.length; ei++) {
+        var e = game.events[ei];
+        if (e.type === "merge" && window.SOBAudio) {
+          window.SOBAudio.merge(e.level);
+        }
+      }
+      game.events.length = 0;
+    }
+
+    SOBRender.draw(ctx, view, game, aimVec);
+    raf(frame);
+  }
+
+  /* ---------------------------------------------------------------- 启动 */
+  function boot() {
+    try {
+      /* canvas 拿不到 2D 上下文 = 内核不支持，直接摊牌 */
+      if (!ctx) {
+        if (window.__showErr) window.__showErr("这台设备的浏览器不支持 Canvas 2D，无法运行");
+        return;
+      }
+      resize();
+
+      /* 自检：resize 之后 view 必须有效，否则画出来也是空白 */
+      if (!view || !(view.scale > 0)) {
+        if (window.__showErr) window.__showErr("布局计算失败（scale=" + (view && view.scale) + "）");
+        return;
+      }
+
+      /* ★ 走到这里说明 JS 确实在跑（真浏览器/正常内核），
+       *   就把「换个应用打开」的提示条收起来。
+       *   如果这条一直不消失，说明脚本压根没执行 —— 提示条本身就是诊断信息。 */
+      var ow = document.getElementById("openwarn");
+      if (ow && ow.parentNode) ow.parentNode.removeChild(ow);
+
+      /* 先画一帧，确认画面确实出来了，再进循环 */
+      SOBRender.draw(ctx, view, game, null);
+      raf(frame);
+    } catch (e) {
+      if (window.__showErr) window.__showErr("启动失败: " + (e && e.message ? e.message : e));
+    }
+  }
+
+  boot();
+})();
+</script>
+</body>
+</html>
